@@ -970,8 +970,24 @@ export class WorkspacesDisplay extends St.Widget {
         if (this._gestureActive)
             adjustment.remove_transition('value');
 
-        const distance = global.workspace_manager.layout_rows === -1
-            ? this.height : this.width;
+
+        const primaryView = this._workspacesViews[this._primaryIndex];
+
+
+        const workspace = primaryView.getActiveWorkspace();
+        let distance = 0;
+
+        if (workspace.has_allocation()) {
+            const workspaceTransformedExtents = workspace.get_transformed_extents();
+
+            distance = global.workspace_manager.layout_rows === -1
+                ? workspaceTransformedExtents.size.height
+                : workspaceTransformedExtents.size.width;
+        }
+
+        // the workspace might not be allocated yet, so fall back to monitor width
+        if (distance === 0)
+            distance = Main.layoutManager.primaryMonitor.width;
 
         for (let i = 0; i < this._workspacesViews.length; i++)
             this._workspacesViews[i].startTouchGesture();
