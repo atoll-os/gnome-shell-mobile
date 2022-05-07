@@ -365,9 +365,6 @@ export class Overview extends Signals.EventEmitter {
             this._visible = true;
             this._visibleTarget = true;
 
-            Main.layoutManager.overviewGroup.set_child_above_sibling(
-                this._coverPane, null);
-            this._coverPane.show();
             this._changeShownState(OverviewShownState.SHOWING);
 
             Main.layoutManager.showOverview();
