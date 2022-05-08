@@ -909,7 +909,7 @@ export class WorkspacesDisplay extends St.Widget {
         adjustment.value = progress * adjustment.page_size;
     }
 
-    workspacesGestureEnd(tracker, duration, endProgress, completeCb) {
+    workspacesGestureEnd(tracker, duration, endProgress, stoppedCb) {
         const workspaceManager = global.workspace_manager;
         const newWs = workspaceManager.get_workspace_by_index(endProgress);
 
@@ -918,16 +918,18 @@ export class WorkspacesDisplay extends St.Widget {
         this._scrollAdjustment.ease(endProgress, {
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             duration,
-            onComplete: () => {
+            onStopped: (finished) => {
                 /* Activating the workspace needs to happen before calling
                  * stoppedCb so that the workspace-changed handling in overview
                  * still sees animationInProgress = true.
                  */
-                if (!newWs.active)
-                    newWs.activate(global.get_current_time());
-                this._endTouchGesture();
+                if (finished) {
+                    if (!newWs.active)
+                        newWs.activate(global.get_current_time());
+                    this._endTouchGesture();
+                }
 
-                completeCb();
+                stoppedCb(finished);
             },
         });
     }
