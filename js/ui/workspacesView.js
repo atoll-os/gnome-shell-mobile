@@ -1013,13 +1013,14 @@ export class WorkspacesDisplay extends St.Widget {
             primaryWorkspace.visible = visible;
     }
 
-    prepareToEnterOverview() {
-        this.show();
+    vfunc_show() {
         this._updateWorkspacesViews();
 
         Main.overview.connectObject(
             'windows-restacked', this._onRestacked.bind(this),
             'scroll-event', this._onScrollEvent.bind(this), this);
+
+        super.vfunc_show();
     }
 
     prepareToLeaveOverview() {
