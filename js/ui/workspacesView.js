@@ -869,8 +869,13 @@ export class WorkspacesDisplay extends St.Widget {
 
         const workspaceManager = global.workspace_manager;
         const adjustment = this._scrollAdjustment;
-        if (this._gestureActive)
+
+        let wasEasingTo = null;
+        const transition = adjustment.get_transition('value');
+        if (transition) {
+            wasEasingTo = transition.get_interval().peek_final_value();
             adjustment.remove_transition('value');
+        }
 
 
         const primaryView = this._workspacesViews[this._primaryIndex];
@@ -898,7 +903,7 @@ export class WorkspacesDisplay extends St.Widget {
         const points = Array.from(
             {length: workspaceManager.n_workspaces}, (v, i) => i);
 
-        tracker.confirmSwipe(distance, points, progress, Math.round(progress));
+        tracker.confirmSwipe(distance, points, progress, Math.round(progress), wasEasingTo);
 
         this._gestureActive = true;
         this._activeTracker = tracker;
