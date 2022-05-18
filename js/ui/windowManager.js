@@ -23,6 +23,7 @@ import * as IBusManager from '../misc/ibusManager.js';
 import * as WorkspaceAnimation from './workspaceAnimation.js';
 
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 
 export const SHELL_KEYBINDINGS_SCHEMA = 'org.gnome.shell.keybindings';
 
@@ -1520,8 +1521,15 @@ export class WindowManager {
 
         this._windowMenuManager = new WindowMenu.WindowMenuManager();
 
-        if (Main.sessionMode.hasWorkspaces)
+        if (Main.sessionMode.hasWorkspaces) {
             this.workspaceTracker = new WorkspaceTracker();
+
+            Main.layoutManager.bind_property_full('size-class',
+                this.workspaceTracker, 'single-window-workspaces',
+                GObject.BindingFlags.SYNC_CREATE,
+                (_bind, sizeClass) => [true, sizeClass === SizeClass.XSMALL],
+                null);
+        }
 
         const allowedModes = Shell.ActionMode.NORMAL;
         const topDragGesture = new Shell.EdgeDragGesture({
