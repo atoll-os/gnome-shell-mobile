@@ -814,14 +814,17 @@ class ControlsManager extends St.Widget {
 
         const startupPromises = [];
 
+        const initialState = Main.layoutManager.size_class === SizeClass.XSMALL
+            ? ControlsState.APP_GRID : ControlsState.WINDOW_PICKER;
+
         this._stateAdjustment.value = ControlsState.HIDDEN;
         startupPromises.push(
-            this._stateAdjustment.easeAsync(ControlsState.WINDOW_PICKER, {
+            this._stateAdjustment.easeAsync(initialState, {
                 duration: Overview.ANIMATION_TIME,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             }));
 
-        this.dash.showAppsButton.checked = false;
+        this.dash.showAppsButton.checked = initialState === ControlsState.APP_GRID;
         this._ignoreShowAppsButtonToggle = false;
 
         // Set the opacity here to avoid a 1-frame flicker
