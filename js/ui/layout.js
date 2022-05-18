@@ -399,7 +399,7 @@ export const LayoutManager = GObject.registerClass({
         // Need to update struts on new workspaces when they are added
         const workspaceManager = global.workspace_manager;
         workspaceManager.connect('notify::n-workspaces',
-            this._queueUpdateRegions.bind(this));
+            this._updateRegions.bind(this));
 
         const display = global.display;
         display.connect('in-fullscreen-changed',
