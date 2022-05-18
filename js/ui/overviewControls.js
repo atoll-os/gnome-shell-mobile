@@ -9,6 +9,7 @@ import St from 'gi://St';
 import * as AppDisplay from './appDisplay.js';
 import * as Dash from './dash.js';
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 import * as Overview from './overview.js';
 import * as Search from './search.js';
 import * as SearchController from './searchController.js';
@@ -96,7 +97,7 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
                 thumbnailsHeight + Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_BOTTOM) * expandFraction);
             workspaceBox.set_size(width,
                 height -
-                dashHeight - spacing -
+                (dashHeight > 0 ? dashHeight + spacing : 0) -
                 searchHeight - Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_TOP) -
                 thumbnailsHeight - Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_BOTTOM) * expandFraction);
             break;
@@ -172,16 +173,19 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
         availableHeight -= searchHeight + spacing;
 
         // Dash
-        const maxDashHeight = Math.round(box.get_height() * DASH_MAX_HEIGHT_RATIO);
-        this._dash.setMaxSize(width, maxDashHeight);
+        let dashHeight = 0;
+        if (this._dash.visible) {
+            const maxDashHeight = Math.round(box.get_height() * DASH_MAX_HEIGHT_RATIO);
+            this._dash.setMaxSize(width, maxDashHeight);
 
-        let [, dashHeight] = this._dash.get_preferred_height(width);
-        dashHeight = Math.min(dashHeight, maxDashHeight);
-        childBox.set_origin(0, startY + height - dashHeight);
-        childBox.set_size(width, dashHeight);
-        this._dash.allocate(childBox);
+            [, dashHeight] = this._dash.get_preferred_height(width);
+            dashHeight = Math.min(dashHeight, maxDashHeight);
+            childBox.set_origin(0, startY + height - dashHeight);
+            childBox.set_size(width, dashHeight);
+            this._dash.allocate(childBox);
 
-        availableHeight -= dashHeight + spacing;
+            availableHeight -= dashHeight + spacing;
+        }
 
         // Workspace Thumbnails
         let thumbnailsHeight = 0;
@@ -341,6 +345,11 @@ class ControlsManager extends St.Widget {
         });
 
         this.dash = new Dash.Dash();
+        Main.layoutManager.bind_property_full('size-class',
+            this.dash, 'visible',
+            GObject.BindingFlags.SYNC_CREATE,
+            (_bind, sizeClass) => [true, sizeClass !== SizeClass.XSMALL],
+            null);
 
         this._workspaceAdjustment = Main.createWorkspacesAdjustment(this);
 
@@ -366,6 +375,7 @@ class ControlsManager extends St.Widget {
                     onComplete: () => this._updateThumbnailsBox(),
                 });
         }, this);
+        Main.layoutManager.connect('notify::size-class', () => this._updateThumbnailsBox());
 
         this._workspacesDisplay = new WorkspacesView.WorkspacesDisplay(
             this,
@@ -546,7 +556,9 @@ class ControlsManager extends St.Widget {
         const {searchActive} = this._searchController;
         const [opacity, scale, translationY] = this._getThumbnailsBoxParams();
 
-        const thumbnailsBoxVisible = shouldShow && !searchActive && opacity !== 0;
+        const thumbnailsBoxVisible = Main.layoutManager.size_class !== SizeClass.XSMALL &&
+            shouldShow && !searchActive && opacity !== 0;
+
         if (thumbnailsBoxVisible) {
             this._thumbnailsBox.opacity = 0;
             this._thumbnailsBox.visible = thumbnailsBoxVisible;

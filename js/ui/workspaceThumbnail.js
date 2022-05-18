@@ -1288,8 +1288,12 @@ export const ThumbnailsBox = GObject.registerClass({
 
         const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;
 
-        if (this._thumbnails.length === 0) // not visible
+        if (this._thumbnails.length === 0) { // not visible
+            const emptyBox = new Clutter.ActorBox();
+            this._indicator.allocate(emptyBox);
+            this._dropPlaceholder.allocate(emptyBox);
             return;
+        }
 
         const themeNode = this.get_theme_node();
         box = themeNode.get_content_box(box);
