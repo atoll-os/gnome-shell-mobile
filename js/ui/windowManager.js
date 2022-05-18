@@ -1057,13 +1057,6 @@ export class WindowManager {
         }
     }
 
-    keepWorkspaceAlive(workspace, duration) {
-        if (!this._workspaceTracker)
-            return;
-
-        this._workspaceTracker.keepWorkspaceAlive(workspace, duration);
-    }
-
     blockWorkspaceUpdates() {
         if (++this._blockCount > 1)
             return;
