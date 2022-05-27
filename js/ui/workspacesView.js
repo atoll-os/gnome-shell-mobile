@@ -86,8 +86,11 @@ export const FitMode = {
     ALL: 1,
 };
 
-export const WorkspacesView = GObject.registerClass(
-class WorkspacesView extends WorkspacesViewBase {
+export const WorkspacesView = GObject.registerClass({
+    Signals: {
+        'workspace-size-changed':  { param_types: [GObject.TYPE_DOUBLE] },
+    },
+}, class WorkspacesView extends WorkspacesViewBase {
     _init(monitorIndex, controls, scrollAdjustment, fitModeAdjustment, overviewAdjustment) {
         const workspaceManager = global.workspace_manager;
 
@@ -379,6 +382,8 @@ class WorkspacesView extends WorkspacesViewBase {
                     fitAllY1);
             }
         });
+
+        this.emit('workspace-size-changed', box.get_width());
     }
 
     getActiveWorkspace() {
@@ -896,6 +901,7 @@ export class WorkspacesDisplay extends St.Widget {
         tracker.confirmSwipe(distance, points, progress, Math.round(progress));
 
         this._gestureActive = true;
+        this._activeTracker = tracker;
     }
 
     workspacesGestureUpdate(tracker, progress) {
@@ -906,6 +912,8 @@ export class WorkspacesDisplay extends St.Widget {
     workspacesGestureEnd(tracker, duration, endProgress, completeCb) {
         const workspaceManager = global.workspace_manager;
         const newWs = workspaceManager.get_workspace_by_index(endProgress);
+
+        this._activeTracker = null;
 
         this._scrollAdjustment.ease(endProgress, {
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
@@ -993,6 +1001,10 @@ export class WorkspacesDisplay extends St.Widget {
 
                 view.visible = this._primaryVisible;
                 this.bind_property('opacity', view, 'opacity', GObject.BindingFlags.SYNC_CREATE);
+                view.connect('workspace-size-changed', (v, newWidth) => {
+                    if (this._activeTracker)
+                        this._activeTracker.distance = newWidth;
+                });
                 this.add_child(view);
             } else {
                 view = new SecondaryMonitorDisplay(i,
