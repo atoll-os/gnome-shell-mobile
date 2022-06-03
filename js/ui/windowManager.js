@@ -976,7 +976,7 @@ export class WindowManager {
         this._windowMenuManager = new WindowMenu.WindowMenuManager();
 
         if (Main.sessionMode.hasWorkspaces)
-            this._workspaceTracker = new WorkspaceTracker();
+            this.workspaceTracker = new WorkspaceTracker();
 
         const allowedModes = Shell.ActionMode.NORMAL;
         const topDragGesture = new Shell.EdgeDragGesture({
@@ -1103,10 +1103,10 @@ export class WindowManager {
         if (++this._blockCount > 1)
             return;
 
-        if (!this._workspaceTracker)
+        if (!this.workspaceTracker)
             return;
 
-        this._workspaceTracker.blockUpdates();
+        this.workspaceTracker.blockUpdates();
     }
 
     unblockWorkspaceUpdates() {
@@ -1120,10 +1120,10 @@ export class WindowManager {
         if (this._blockCount !== 0)
             return;
 
-        if (!this._workspaceTracker)
+        if (!this.workspaceTracker)
             return;
 
-        this._workspaceTracker.unblockUpdates();
+        this.workspaceTracker.unblockUpdates();
     }
 
     skipNextEffect(actor) {
@@ -1900,10 +1900,10 @@ export class WindowManager {
 
         if (!Main.overview.visible) {
             if (this._workspaceSwitcherPopup == null) {
-                this.blockWorkspaceUpdates();
+                this.workspaceTracker.blockUpdates();
                 this._workspaceSwitcherPopup = new WorkspaceSwitcherPopup.WorkspaceSwitcherPopup();
                 this._workspaceSwitcherPopup.connect('destroy', () => {
-                    this.unblockWorkspaceUpdates();
+                    this.workspaceTracker.unblockUpdates();
                     this._workspaceSwitcherPopup = null;
                     this._isWorkspacePrepended = false;
                 });
