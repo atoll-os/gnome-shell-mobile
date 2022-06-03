@@ -74,6 +74,7 @@ export class WindowPreview extends Shell.WindowPreview {
             accessible_role: Atk.Role.PUSH_BUTTON,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
             windowContainer,
+            style_class: 'window-preview',
         });
 
         windowContainer.connect('notify::scale-x',
