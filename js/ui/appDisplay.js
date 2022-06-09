@@ -23,6 +23,7 @@ import * as SwipeTracker from './swipeTracker.js';
 import * as SystemActions from '../misc/systemActions.js';
 
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 
 import * as Config from '../misc/config.js';
 
@@ -668,7 +669,27 @@ var BaseAppView = GObject.registerClass({
     }
 
     _createGrid() {
-        return new AppGrid({allow_incomplete_pages: true});
+        const appGrid = new AppGrid({allow_incomplete_pages: true});
+
+        const phoneGridModes = [
+            {
+                rows: 4,
+                columns: 4,
+            },
+            {
+                rows: 3,
+                columns: 6,
+            },
+            {
+                rows: 2,
+                columns: 8,
+            },
+        ];
+
+        if (Main.layoutManager.size_class === SizeClass.XSMALL)
+            appGrid.setGridModes(phoneGridModes);
+
+        return appGrid;
     }
 
     _onScroll(controller, sprite, source, dx, dy) {
@@ -1261,15 +1282,24 @@ const PageManager = GObject.registerClass({
     _init() {
         super._init();
 
+        this._settingsKey = Main.layoutManager.size_class === SizeClass.XSMALL
+            ? 'app-picker-layout-mobile' : 'app-picker-layout';
+
+        Main.layoutManager.connect('notify::size-class', () => {
+            this._settingsKey = Main.layoutManager.size_class === SizeClass.XSMALL
+                ? 'app-picker-layout-mobile' : 'app-picker-layout';
+            this._loadPages();
+        });
+
         this._updatingPages = false;
         this._loadPages();
 
-        global.settings.connect('changed::app-picker-layout',
+        global.settings.connect(`changed::${this._settingsKey}`,
             this._loadPages.bind(this));
     }
 
     _loadPages() {
-        const layout = global.settings.get_value('app-picker-layout');
+        const layout = global.settings.get_value(this._settingsKey);
         this._pages = layout.recursiveUnpack();
         if (!this._updatingPages)
             this.emit('layout-changed');
@@ -1306,7 +1336,7 @@ const PageManager = GObject.registerClass({
         this._updatingPages = true;
 
         const variant = new GLib.Variant('aa{sv}', packedPages);
-        global.settings.set_value('app-picker-layout', variant);
+        global.settings.set_value(this._settingsKey, variant);
 
         this._updatingPages = false;
     }
