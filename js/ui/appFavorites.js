@@ -1,3 +1,5 @@
+import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 import * as MessageTray from './messageTray.js';
 import Shell from 'gi://Shell';
 import * as ParentalControlsManager from '../misc/parentalControlsManager.js';
@@ -15,6 +17,11 @@ class AppFavorites extends Signals.EventEmitter {
         this._appSystem = Shell.AppSystem.get_default();
         this._appSystem.connect('installed-changed',
             () => this._updateFavorites());
+
+        Main.layoutManager.connect('notify::size-class', () => {
+            this.reload();
+            this.emit('changed');
+        });
 
         this.FAVORITE_APPS_KEY = 'favorite-apps';
         this._favorites = {};
@@ -42,6 +49,9 @@ class AppFavorites extends Signals.EventEmitter {
     }
 
     reload() {
+        if (Main.layoutManager.size_class === SizeClass.XSMALL)
+            return;
+
         const ids = global.settings.get_strv(this.FAVORITE_APPS_KEY);
         const apps = ids.map(id => this._appSystem.lookup_app(id))
                       .filter(app => app !== null && this._parentalControlsManager.shouldShowApp(app.app_info));
