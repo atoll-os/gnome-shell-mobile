@@ -28,6 +28,10 @@ const ICON_TITLE_SPACING = 6;
 
 export class WindowPreview extends Shell.WindowPreview {
     static [GObject.properties] = {
+        'overlay-hidden': GObject.ParamSpec.boolean(
+            'overlay-hidden', null, null,
+            GObject.ParamFlags.READWRITE,
+            false),
         'overlay-enabled': GObject.ParamSpec.boolean(
             'overlay-enabled', null, null,
             GObject.ParamFlags.READWRITE,
@@ -140,7 +144,6 @@ export class WindowPreview extends Shell.WindowPreview {
 
         longPressGesture.can_not_cancel(this._draggable.startGesture);
 
-        this._overlayEnabled = true;
         this._overlayShown = false;
         this._closeRequested = false;
         this._idleHideOverlayId = 0;
@@ -253,6 +256,9 @@ export class WindowPreview extends Shell.WindowPreview {
         motionController.connect('enter', () => this._onEnter());
         motionController.connect('leave', () => this._onLeave());
         this.add_action(motionController);
+
+        this.connect('notify::overlay-enabled', this._syncOverlay.bind(this));
+        this.connect('notify::overlay-hidden', this._syncOverlay.bind(this));
     }
 
     _updateIconScale() {
@@ -260,8 +266,9 @@ export class WindowPreview extends Shell.WindowPreview {
         const {currentState, initialState, finalState} =
             this._overviewAdjustment.getStateTransitionParams();
         const visible =
-            initialState === ControlsState.WINDOW_PICKER ||
-            finalState === ControlsState.WINDOW_PICKER;
+            this.overlayEnabled &&
+            (initialState === ControlsState.WINDOW_PICKER ||
+             finalState === ControlsState.WINDOW_PICKER);
         const scale = visible
             ? 1 - Math.abs(ControlsState.WINDOW_PICKER - currentState) : 0;
 
@@ -269,6 +276,13 @@ export class WindowPreview extends Shell.WindowPreview {
             scale_x: scale,
             scale_y: scale,
         });
+    }
+
+    _syncOverlay() {
+        if (!this.overlayEnabled || this.overlayHidden)
+            this.hideOverlay(false);
+        else if (this['has-pointer'] || global.stage.key_focus === this)
+            this.showOverlay(true);
     }
 
     _windowCanClose() {
@@ -286,6 +300,9 @@ export class WindowPreview extends Shell.WindowPreview {
     }
 
     overlapHeights() {
+        if (!this.overlayEnabled)
+            return [0, 0];
+
         const [, titleHeight] = this._title.get_preferred_height(-1);
 
         const topOverlap = 0;
@@ -303,6 +320,9 @@ export class WindowPreview extends Shell.WindowPreview {
         const topOversize = closeButtonHeight / 2;
         const bottomOversize = (1 - ICON_OVERLAP) * iconHeight;
 
+        if (!this.overlayEnabled)
+            return [0, bottomOversize];
+
         return [
             topOversize + activeExtraSize,
             bottomOversize + activeExtraSize,
@@ -310,6 +330,9 @@ export class WindowPreview extends Shell.WindowPreview {
     }
 
     chromeWidths() {
+        if (!this.overlayEnabled)
+            return [0, 0];
+
         const [, closeButtonWidth] = this._closeButton.get_preferred_width(-1);
         const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
         const activeExtraSize = WINDOW_ACTIVE_SIZE_INC * scaleFactor;
@@ -328,7 +351,7 @@ export class WindowPreview extends Shell.WindowPreview {
     }
 
     showOverlay(animate) {
-        if (!this._overlayEnabled)
+        if (!this.overlayEnabled || this.overlayHidden)
             return;
 
         if (this._overlayShown)
@@ -504,23 +527,6 @@ export class WindowPreview extends Shell.WindowPreview {
             x: this._cachedBoundingBox.x + this._cachedBoundingBox.width / 2,
             y: this._cachedBoundingBox.y + this._cachedBoundingBox.height / 2,
         };
-    }
-
-    get overlayEnabled() {
-        return this._overlayEnabled;
-    }
-
-    set overlayEnabled(enabled) {
-        if (this._overlayEnabled === enabled)
-            return;
-
-        this._overlayEnabled = enabled;
-        this.notify('overlay-enabled');
-
-        if (!enabled)
-            this.hideOverlay(false);
-        else if (this['has-pointer'] || global.stage.key_focus === this)
-            this.showOverlay(true);
     }
 
     // Find the actor just below us, respecting reparenting done by DND code
