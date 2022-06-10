@@ -9,6 +9,7 @@ import St from 'gi://St';
 import * as Background from './background.js';
 import * as DND from './dnd.js';
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 import * as OverviewControls from './overviewControls.js';
 import * as Params from '../misc/params.js';
 
@@ -775,6 +776,7 @@ export const WorkspaceLayout = GObject.registerClass({
     _syncOverlay(preview) {
         const active = this._metaWorkspace?.active ?? true;
         preview.overlayHidden = !active || this._stateAdjustment.value !== 1;
+        preview.overlayEnabled = Main.layoutManager.size_class !== SizeClass.XSMALL;
     }
 
     /**
