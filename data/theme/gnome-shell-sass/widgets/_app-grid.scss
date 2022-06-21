@@ -65,6 +65,11 @@ $app_icon_size: 96px;
 // Expanded app folder dialog
 .app-folder-dialog {
 
+  &.mobile {
+    width: 360px;
+    height: 430px;
+  }
+
   border-radius: $modal_radius * 4;
   background-color: $system_overlay_bg_color;
   color: $system_fg_color;
@@ -78,7 +83,7 @@ $app_icon_size: 96px;
   }
 
   & .folder-name-container {
-    padding: $base_padding * 4 $base_padding * 6;
+    padding: 12px 42px;
     padding-bottom: 0;
 
     & .folder-name-label,
@@ -88,7 +93,6 @@ $app_icon_size: 96px;
 
     & .folder-name-entry {
       @extend %system_entry;
-      width: 12em;
     }
   }
 
