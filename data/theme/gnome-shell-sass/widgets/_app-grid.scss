@@ -14,6 +14,11 @@ $app_icon_size: 96px;
   page-padding-right: $base_padding * 3;
 }
 
+#uiGroup.xsmall .icon-grid {
+    row-spacing: 0;
+    column-spacing: 0;
+}
+
 /* App Icons */
 
 // items in the app grid and dash
@@ -29,9 +34,11 @@ $app_icon_size: 96px;
     // item with a label
     &.overview-icon-with-label {
       > StBoxLayout {
-        spacing: $base_padding;
+        spacing: 2px;
       }
     }
+    border-radius: $base_border_radius * 3;
+    color: $system_fg_color;
   }
 }
 
@@ -126,6 +133,15 @@ $page_indicator_size: 10px;
     background-color: $system_fg_color;
     transition-duration: 400ms;
   }
+}
+
+// the osk also has page indicators, we only want margin here
+#overviewGroup .page-indicators {
+  margin-top: 12px;
+}
+
+#uiGroup.xsmall #overviewGroup .page-indicators {
+  margin-bottom: 18px;
 }
 
 .apps-scroll-view {
