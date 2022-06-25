@@ -621,6 +621,9 @@ var BaseAppView = GObject.registerClass({
             this._pageIndicators);
         this._appGridLayout = this.layoutManager;
 
+        this._parentalControlsManager = ParentalControlsManager.getDefault();
+        this._appFavorites = AppFavorites.getAppFavorites();
+
         // Swipe
         this._swipeTracker = new SwipeTracker.SwipeTracker(this._scrollView,
             Clutter.Orientation.HORIZONTAL,
@@ -637,22 +640,6 @@ var BaseAppView = GObject.registerClass({
 
         this._items = new Map();
         this._orderedItems = [];
-
-        // Filter the apps through the user’s parental controls.
-        this._parentalControlsManager = ParentalControlsManager.getDefault();
-        this._parentalControlsManager.connectObject('app-filter-changed',
-            () => this._redisplay(), this);
-
-        // Don't duplicate favorites
-        this._appFavorites = AppFavorites.getAppFavorites();
-        this._appFavorites.connectObject('changed', () => {
-            if (this._dragMonitor) {
-                this._redisplayAfterDrag = true;
-                return;
-            }
-
-            this._redisplay();
-        }, this);
 
         // Drag n' Drop
         this._lastOvershootCoord = -1;
@@ -806,10 +793,10 @@ var BaseAppView = GObject.registerClass({
     }
 
     _createPlaceholder(source) {
-        const appSys = Shell.AppSystem.get_default();
-        const app = appSys.lookup_app(source.id);
+            const appSys = Shell.AppSystem.get_default();
+            const app = appSys.lookup_app(source.id);
 
-        const isDraggable =
+            const isDraggable =
             global.settings.is_writable('favorite-apps') ||
             global.settings.is_writable('app-picker-layout');
 
@@ -1566,6 +1553,20 @@ export class AppDisplay extends BaseAppView {
                 return GLib.SOURCE_REMOVE;
             });
         });
+
+        // Filter the apps through the user’s parental controls.
+        this._parentalControlsManager.connectObject('app-filter-changed',
+            () => this._redisplay(), this);
+
+        // Don't duplicate favorites
+        this._appFavorites.connectObject('changed', () => {
+            if (this._dragMonitor) {
+                this._redisplayAfterDrag = true;
+                return;
+            }
+
+            this._redisplay();
+        }, this);
     }
 
     _onDestroy() {
