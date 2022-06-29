@@ -1399,6 +1399,13 @@ var BaseAppView = GObject.registerClass({
         this._appGridLayout.goToPage(pageNumber, animate);
         this._grid.goToPage(pageNumber, animate);
     }
+
+    removeItemById(id) {
+        const item = this._orderedItems.find(i => i.id === id);
+        this._removeItem(item);
+        this._saveCurrentLayout();
+        this.emit('view-loaded');
+    }
 });
 
 const PageManager = GObject.registerClass({
@@ -1705,7 +1712,14 @@ export class AppDisplay extends BaseAppView {
                 icon = new FolderIcon(id, path, this);
             }
 
-            const folderAppItems = icon.view.getAllItems();
+            // Remove any duplicate apps in the folders
+            let folderAppItems = icon.view.getAllItems();
+            folderAppItems.forEach(item => {
+                if (appsInsideFolders.has(item.id))
+                    icon.view.removeItemById(item.id);
+            });
+
+            folderAppItems = icon.view.getAllItems();
             if (folderAppItems.length <= 1) {
                 this.deleteFolder(id);
                 if (newlyCreated)
