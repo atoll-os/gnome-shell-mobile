@@ -57,6 +57,8 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
         this._cachedWorkspaceBoxes = new Map();
         this._postAllocationCallbacks = [];
 
+        this.empty = false;
+
         stateAdjustment.connectObject('notify::value',
             () => this.layout_changed(), this);
 
@@ -108,6 +110,8 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
             case ControlsState.APP_GRID:
                 return appGridStateBox;
             }
+
+            return hiddenStateBox;
         } else {
             const workspaceBox = new Clutter.ActorBox();
 
@@ -143,19 +147,33 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
         const {y1: startY} = this._workAreaBox;
 
         const appDisplayBox = new Clutter.ActorBox();
-        appDisplayBox.set_size(width,
-            height -
+
+        if (this.empty) {
+            appDisplayBox.set_size(width,
+                height -
+            searchHeight - spacing -
+            workspacesBox.get_height() * 0.8 -
+            (dashHeight > 0 ? dashHeight + spacing : 0));
+        } else {
+            appDisplayBox.set_size(width,
+                height -
             searchHeight - spacing -
             workspacesBox.get_height() - spacing -
             (dashHeight > 0 ? dashHeight + spacing : 0));
+        }
 
         if (Main.layoutManager.size_class === SizeClass.XSMALL) {
             const hiddenStateBox = appDisplayBox.copy();
             const appGridStateBox = appDisplayBox.copy();
 
             hiddenStateBox.set_origin(0, box.y2);
-            appGridStateBox.set_origin(0,
-                startY + searchHeight + spacing + workspacesBox.get_height() + spacing);
+            if (this.empty) {
+                appGridStateBox.set_origin(0,
+                    startY + searchHeight + spacing + workspacesBox.get_height() * 0.8);
+            } else {
+                appGridStateBox.set_origin(0,
+                    startY + searchHeight + spacing + workspacesBox.get_height() + spacing);
+            }
 
             switch (state) {
             case ControlsState.HIDDEN:
@@ -208,11 +226,24 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
 
         // Search entry
         const [searchHeight] = this._searchEntry.get_preferred_height(width);
-        childBox.set_origin(0, startY);
+        if (this.empty) {
+            if (this._searchEntry.child.text.length > 0)
+                childBox.set_origin(0, startY);
+            else
+                childBox.set_origin(0, startY + spacing * 4.5);
+        } else {
+            childBox.set_origin(0, startY);
+        }
         childBox.set_size(width, searchHeight);
-        this._searchEntry.allocate(childBox);
 
-        availableHeight -= searchHeight + spacing;
+        this._searchEntry.save_easing_state();
+        this._searchEntry.allocate(childBox);
+        this._searchEntry.restore_easing_state();
+        if (this.empty)
+            availableHeight -= searchHeight + spacing;
+        else
+            availableHeight -= searchHeight + spacing;
+
 
         // Dash
         let dashHeight = 0;
@@ -262,7 +293,10 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
             workspacesBox = initialBox.interpolate(finalBox, transitionParams.progress);
         }
 
-        this._workspacesDisplay.allocate(workspacesBox);
+        if (this.empty)
+            this._workspacesDisplay.allocate(new Clutter.ActorBox());
+        else
+            this._workspacesDisplay.allocate(workspacesBox);
 
         // AppDisplay
         if (this._appDisplay.visible) {
@@ -283,7 +317,25 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
                 appDisplayBox = initialBox.interpolate(finalBox, transitionParams.progress);
             }
 
+            /*     this._appDisplay.save_easing_state();
+            this._appDisplay.set_easing_duration(500);
+            this._appDisplay.set_easing_mode(Clutter.AnimationMode.LINEAR);
+
+            this._appDisplay._grid.save_easing_state();
+            //this._appDisplay._grid.background_color = Clutter.color_from_string("red")[1]
+            this._appDisplay._grid.set_easing_duration(500);
+            this._appDisplay._grid.set_easing_mode(Clutter.AnimationMode.LINEAR);
+
+            this._appDisplay._pageIndicators.save_easing_state();
+            //this._appDisplay._grid.background_color = Clutter.color_from_string("red")[1]
+            this._appDisplay._pageIndicators.set_easing_duration(500);
+            this._appDisplay._pageIndicators.set_easing_mode(Clutter.AnimationMode.LINEAR);
+*/
             this._appDisplay.allocate(appDisplayBox);
+            /*          this._appDisplay._pageIndicators.restore_easing_state();
+            this._appDisplay._grid.restore_easing_state();
+            this._appDisplay.restore_easing_state();
+*/
         }
 
         // Search
@@ -436,13 +488,15 @@ class ControlsManager extends St.Widget {
 
         const updateBgManager = () => {
             this._bgManager?.destroy();
+            if (Main.layoutManager.primaryIndex === -1)
+                return;
 
             this._bgManager = new Background.BackgroundManager({
                 container: wallpaper,
                 monitorIndex: Main.layoutManager.primaryIndex,
                 controlPosition: false,
             });
-        }
+        };
         updateBgManager();
 
         Main.layoutManager.connectObject('monitors-changed', updateBgManager, this);
@@ -518,6 +572,10 @@ class ControlsManager extends St.Widget {
                 Main.overview.toggle();
         }, this);
 
+        Main.wm.workspaceTracker.connect('notify::zero-open-windows', () =>
+            this._emptyStateMaybeChanged(true));
+        // this._searchEntry.connect('notify::text', this._emptyStateMaybeChanged.bind(this));
+
         Main.wm.addKeybinding(
             'toggle-application-view',
             new Gio.Settings({schema_id: WindowManager.SHELL_KEYBINDINGS_SCHEMA}),
@@ -537,6 +595,7 @@ class ControlsManager extends St.Widget {
             Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
             () => this._shiftState(Meta.MotionDirection.DOWN));
 
+        this._emptyStateMaybeChanged(true);
         this._update();
 
         this.connect('destroy', this._onDestroy.bind(this));
@@ -567,7 +626,7 @@ class ControlsManager extends St.Widget {
         this.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
     }
 
-    _getFitModeForState(state) {
+    _getFitModeForState(_state) {
         return WorkspacesView.FitMode.SINGLE;
     }
 
@@ -677,11 +736,15 @@ class ControlsManager extends St.Widget {
     _onSearchChanged() {
         const {searchActive} = this._searchController;
 
+        this.queue_relayout();
+
         if (!searchActive) {
+            this.remove_style_class_name('search-active');
             this._updateAppDisplayVisibility();
             this._workspacesDisplay.reactive = true;
             this._workspacesDisplay.setPrimaryWorkspaceVisible(true);
         } else {
+            this.add_style_class_name('search-active');
             this._searchController.show();
         }
 
@@ -788,6 +851,8 @@ class ControlsManager extends St.Widget {
 
     animateToOverview(state, callback) {
         this._ignoreShowAppsButtonToggle = true;
+
+        this._emptyStateMaybeChanged(true);
 
         this._stateAdjustment.value = ControlsState.HIDDEN;
         this._stateAdjustment.ease(state, {
@@ -900,6 +965,9 @@ class ControlsManager extends St.Widget {
     workspacesGestureBegin(tracker, monitor) {
         this._searchController.prepareToEnterOverview();
         this._workspacesDisplay.show();
+
+        this._emptyStateMaybeChanged(true);
+
         this._workspacesDisplay.workspacesGestureBegin(tracker, monitor);
     }
 
@@ -912,7 +980,7 @@ class ControlsManager extends St.Widget {
     }
 
     switchToActiveWorkspace(animate, stoppedCb = () => {}) {
-        const { workspaceManager } = global;
+        const {workspaceManager} = global;
         const active = workspaceManager.get_active_workspace_index();
 
         this._searchController.prepareToEnterOverview();
@@ -928,6 +996,19 @@ class ControlsManager extends St.Widget {
 
     cancelSwitchToActiveWorkspace() {
         this._workspaceAdjustment.remove_transition('value');
+    }
+
+    _emptyStateMaybeChanged(allowMovingToNonEmpty) {
+        if (!Main.wm.workspaceTracker.singleWindowWorkspaces)
+            return;
+
+        if (Main.wm.workspaceTracker.zeroOpenWindows) {
+            this.add_style_class_name('empty');
+            this.layout_manager.empty = true;
+        } else if (allowMovingToNonEmpty) {
+            this.remove_style_class_name('empty');
+            this.layout_manager.empty = false;
+        }
     }
 
     async runStartupAnimation() {
