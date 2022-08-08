@@ -9,6 +9,7 @@ import St from 'gi://St';
 import * as Layout from './layout.js';
 
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 import * as OverviewControls from './overviewControls.js';
 import * as SwipeTracker from './swipeTracker.js';
 import * as Util from '../misc/util.js';
@@ -226,6 +227,9 @@ class WorkspacesView extends WorkspacesViewBase {
     }
 
     _getWorkspaceModeForOverviewState(state) {
+        if (Main.layoutManager.size_class === SizeClass.XSMALL)
+            return 0;
+
         const {ControlsState} = OverviewControls;
 
         switch (state) {
