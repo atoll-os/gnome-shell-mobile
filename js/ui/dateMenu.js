@@ -738,65 +738,6 @@ class WeatherSection extends St.Button {
     }
 });
 
-const MessagesIndicator = GObject.registerClass(
-class MessagesIndicator extends St.Icon {
-    _init() {
-        super._init({
-            style_class: 'messages-indicator',
-            icon_name: 'message-indicator-symbolic',
-            visible: false,
-            y_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-
-        this._sources = [];
-        this._count = 0;
-
-        this._settings = new Gio.Settings({
-            schema_id: 'org.gnome.desktop.notifications',
-        });
-        this._settings.connect('changed::show-banners', this._sync.bind(this));
-
-        Main.messageTray.connect('source-added', this._onSourceAdded.bind(this));
-        Main.messageTray.connect('source-removed', this._onSourceRemoved.bind(this));
-        Main.messageTray.connect('queue-changed', this._updateCount.bind(this));
-
-        const sources = Main.messageTray.getSources();
-        sources.forEach(source => this._onSourceAdded(null, source));
-
-        this._sync();
-
-        this.connect('destroy', () => {
-            this._settings.run_dispose();
-            this._settings = null;
-        });
-    }
-
-    _onSourceAdded(tray, source) {
-        source.connect('notify::count', this._updateCount.bind(this));
-        this._sources.push(source);
-        this._updateCount();
-    }
-
-    _onSourceRemoved(tray, source) {
-        this._sources.splice(this._sources.indexOf(source), 1);
-        this._updateCount();
-    }
-
-    _updateCount() {
-        let count = 0;
-        this._sources.forEach(source => (count += source.unseenCount));
-        this._count = count - Main.messageTray.queueCount;
-
-        this._sync();
-    }
-
-    _sync() {
-        const doNotDisturb = !this._settings.get_boolean('show-banners');
-        this.visible = !doNotDisturb && this._count > 0;
-    }
-});
-
 const FreezableBinLayout = GObject.registerClass(
 class FreezableBinLayout extends Clutter.BinLayout {
     _init() {
@@ -865,21 +806,8 @@ class DateMenuButton extends PanelMenu.Button {
         this._clockDisplay.clutter_text.y_align = Clutter.ActorAlign.CENTER;
         this._clockDisplay.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
 
-        this._indicator = new MessagesIndicator();
-
-        const indicatorPad = new St.Widget();
-        this._indicator.bind_property('visible',
-            indicatorPad, 'visible',
-            GObject.BindingFlags.SYNC_CREATE);
-        indicatorPad.add_constraint(new Clutter.BindConstraint({
-            source: this._indicator,
-            coordinate: Clutter.BindCoordinate.SIZE,
-        }));
-
         const box = new St.BoxLayout({style_class: 'clock-display-box'});
-        box.add_child(indicatorPad);
         box.add_child(this._clockDisplay);
-        box.add_child(this._indicator);
 
         this.label_actor = this._clockDisplay;
         this.add_child(box);
