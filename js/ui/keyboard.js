@@ -129,27 +129,26 @@ class NoGrabPopup extends PopupMenu.PopupMenu {
 };
 
 function smallestCommons(arr) {
-  var max = Math.max(...arr);
-  var min = Math.min(...arr);
-  var candidate = max;
+    var max = Math.max(...arr);
+    var min = Math.min(...arr);
+    var candidate = max;
 
-  var smallestCommon = function(low, high) {
+    function smallestCommon(low, high) {
     // inner function to use 'high' variable
-    function scm(l, h) {
-      if (h % l === 0) {
-        return h;
-      } else {
-        return scm(l, h + high);
-      }
+        function scm(l, h) {
+            if (h % l === 0)
+                return h;
+            else
+                return scm(l, h + high);
+        }
+        return scm(low, high);
     }
-    return scm(low, high);
-  };
 
-  for (var i = min; i <= max; i += 1) {
-    candidate = smallestCommon(i, candidate);
-  }
+    for (var i = min; i <= max; i += 1)
+        candidate = smallestCommon(i, candidate);
 
-  return candidate;
+
+    return candidate;
 }
 
 const KeyContainer = GObject.registerClass(
@@ -248,13 +247,13 @@ class Suggestions extends St.BoxLayout {
 
         this._buttons = [];
 
-        const firstButton = new St.Button({ x_expand: true, reactive: false });
+        const firstButton = new St.Button({x_expand: true, reactive: false});
         this._buttons.push(firstButton);
 
-        const secondButton = new St.Button({ x_expand: true, reactive: false });
+        const secondButton = new St.Button({x_expand: true, reactive: false});
         this._buttons.push(secondButton);
 
-        const thirdButton = new St.Button({ x_expand: true, reactive: false });
+        const thirdButton = new St.Button({x_expand: true, reactive: false});
         this._buttons.push(thirdButton);
 
         this._curButton = 0;
@@ -266,7 +265,7 @@ class Suggestions extends St.BoxLayout {
 
     add(word, callback) {
         if (this._curButton === 3)
-            throw new Error("Tried to add more than 3 buttons");
+            throw new Error('Tried to add more than 3 buttons');
 
         const button = this._buttons[this._curButton];
         this._curButton++;
@@ -284,7 +283,7 @@ class Suggestions extends St.BoxLayout {
             return;
 
         for (const button of this) {
-            button.label = "";
+            button.label = '';
             button.remove_style_class_name('has-suggestion');
             button.reactive = false;
             if (button._clickedId) {
@@ -533,7 +532,7 @@ const Key = GObject.registerClass({
     }
 
     _getKeyvalFromString(string) {
-        let unicode = string?.length ? string.charCodeAt(0) : undefined;
+        const unicode = string?.length ? string.charCodeAt(0) : undefined;
         return Clutter.unicode_to_keysym(unicode);
     }
 
@@ -546,7 +545,7 @@ const Key = GObject.registerClass({
 
         this.keyButton.checked = true;
 
-        this._coverActor = new Clutter.Actor({ reactive: true });
+        this._coverActor = new Clutter.Actor({reactive: true});
         this._coverActor.add_constraint(new Clutter.BindConstraint({
             source: Main.uiGroup,
             coordinate: Clutter.BindCoordinate.ALL,
@@ -559,7 +558,7 @@ const Key = GObject.registerClass({
         hideSubkeysGesture.connect('notify::state', () => {
             if (hideSubkeysGesture.state === Clutter.GestureState.RECOGNIZING)
                 this._hideSubkeys();
-        })
+        });
         this._coverActor.add_action(hideSubkeysGesture);
 
         Main.layoutManager.keyboardBox.insert_child_below(this._coverActor, this._boxPointer);
@@ -600,8 +599,8 @@ const Key = GObject.registerClass({
             orientation: Clutter.Orientation.HORIZONTAL,
         });
         for (let i = 0; i < this._extendedKeys.length; ++i) {
-            let extendedKey = this._extendedKeys[i];
-            let key = this._makeKey(extendedKey);
+            const extendedKey = this._extendedKeys[i];
+            const key = this._makeKey(extendedKey);
 
             key.connect('clicked', () => {
                 this.emit('commit', extendedKey);
@@ -1000,8 +999,8 @@ const EmojiSelection = GObject.registerClass({
         'emoji-selected': {param_types: [GObject.TYPE_STRING]},
         'close-request': {},
         'toggle': {},
-        'keyval-press': { param_types: [GObject.TYPE_UINT] },
-        'keyval-release': { param_types: [GObject.TYPE_UINT] },
+        'keyval-press': {param_types: [GObject.TYPE_UINT]},
+        'keyval-release': {param_types: [GObject.TYPE_UINT]},
     },
 }, class EmojiSelection extends St.Widget {
     _init() {
@@ -1063,8 +1062,8 @@ const EmojiSelection = GObject.registerClass({
 
         this._emojiPager.setRatio(10, 3);
         this._bottomRow.setRatio(10, 1);
-        this._gridLayout.attach(this._pagerBox, 0, 0, 1 * KEY_SIZE, 3 * KEY_SIZE);
-        this._gridLayout.attach(this._bottomRow, 0, 3 * KEY_SIZE, 1 * KEY_SIZE, 1 * KEY_SIZE);
+        this._gridLayout.attach(this._pagerBox, 0, 0, KEY_SIZE, 3 * KEY_SIZE);
+        this._gridLayout.attach(this._bottomRow, 0, 3 * KEY_SIZE, KEY_SIZE, KEY_SIZE);
     }
 
     vfunc_map() {
@@ -1249,7 +1248,7 @@ export class KeyboardManager extends Signals.EventEmitter {
         this._bottomDragGesture = bottomDragGesture;
 
         const doubleClickGesture = new Clutter.ClickGesture({
-            name: "OSK double click gesture",
+            name: 'OSK double click gesture',
             n_clicks_required: 2,
         });
         doubleClickGesture.connect('may-recognize', () => {
@@ -1348,7 +1347,6 @@ export const Keyboard = GObject.registerClass({
             orientation: Clutter.Orientation.VERTICAL,
             y_expand: true,
             y_align: Clutter.ActorAlign.END,
-            y_expand: true,
             request_mode: Clutter.RequestMode.HEIGHT_FOR_WIDTH,
         });
 
@@ -1622,6 +1620,24 @@ export const Keyboard = GObject.registerClass({
             this);
         global.stage.connectObject('notify::key-focus',
             this._onKeyFocusChanged.bind(this), this);
+
+        this._bottomPanelBox = new St.Bin({
+            name: 'bottomPanelBox',
+            reactive: true,
+            pivot_point: new Graphene.Point({x: 0, y: 1}),
+        });
+
+        this._bottomPanelBox.add_style_class_name('dark-mode-enabled');
+
+        this._bottomPanelBox.child = new St.Widget({
+            name: 'bottomPanelLine',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
+        });
+
+        this.add_child(this._bottomPanelBox);
     }
 
     _shouldShowEmoji() {
@@ -1783,7 +1799,7 @@ export const Keyboard = GObject.registerClass({
             try {
                 keyboardModel = new KeyboardModel(group);
                 break;
-            } catch (e) {
+            } catch {
                 // Ignore this error and fall back to next model
             }
         }
@@ -1836,7 +1852,7 @@ export const Keyboard = GObject.registerClass({
             }
 
             if (key.action === 'languageMenu') {
-                const nInputSources = Object.keys(InputSourceManager.getInputSourceManager().inputSources).length   ;
+                const nInputSources = Object.keys(InputSourceManager.getInputSourceManager().inputSources).length;
                 if (nInputSources === 1) {
                     accumulatedWidth = key.width ?? 1;
                     continue;
@@ -1861,10 +1877,18 @@ export const Keyboard = GObject.registerClass({
             if (commitString && commitString !== ' ') {
                 button.set_pivot_point(1, 1);
 
-                button.connect('pressed', () => { button.translation_y = -34; });
-                button.connect('released', () => { button.translation_y = 0; });
-                button.connect('cancelled', () => { button.translation_y = 0; });
-                button.connect('long-press', () => { button.translation_y = 0; });
+                button.connect('pressed', () => {
+                    button.translation_y = -34;
+                });
+                button.connect('released', () => {
+                    button.translation_y = 0;
+                });
+                button.connect('cancelled', () => {
+                    button.translation_y = 0;
+                });
+                button.connect('long-press', () => {
+                    button.translation_y = 0;
+                });
             }
 
             if (key.action) {
@@ -1904,9 +1928,8 @@ export const Keyboard = GObject.registerClass({
                 });
 
                 button.connect('cancelled', () => {
-                    if (key.action === 'delete') {
-                        this._keyboardController.toggleDelete(false, this._focusWindow?.is_alien())
-                    }
+                    if (key.action === 'delete')
+                        this._keyboardController.toggleDelete(false, this._focusWindow?.is_alien());
                 });
 
                 if (key.action === 'emoji') {
@@ -1916,11 +1939,11 @@ export const Keyboard = GObject.registerClass({
                     });
                 }
             } else if (key.keyval) {
-                button.connect('long-press', (_actor) => {
+                button.connect('long-press', _actor => {
                     this._keyboardController.keyvalPress(key.keyval);
                     this._longPressedKeyvals.add(key.keyval);
                 });
-                button.connect('released', (_actor) => {
+                button.connect('released', _actor => {
                     if (this._longPressedKeyvals.has(key.keyval)) {
                         this._keyboardController.keyvalRelease(key.keyval);
                         this._longPressedKeyvals.delete(key.keyval);
@@ -1931,7 +1954,7 @@ export const Keyboard = GObject.registerClass({
                     this._keyboardController.keyvalRelease(key.keyval);
                     this._updateLevelFromHints(true);
                 });
-                button.connect('cancelled', (_actor) => {
+                button.connect('cancelled', _actor => {
                     if (this._longPressedKeyvals.has(key.keyval)) {
                         this._keyboardController.keyvalRelease(key.keyval);
                         this._longPressedKeyvals.delete(key.keyval);
@@ -1966,7 +1989,7 @@ export const Keyboard = GObject.registerClass({
                 button.keyButton.add_style_class_name('default-key');
 
             if (key.action)
-                button.keyButton.add_style_class_name('action-' + key.action);
+                button.keyButton.add_style_class_name(`action-${key.action}`);
 
             if (key.smallerFontSize)
                 button.keyButton.add_style_class_name('smaller-font-size');
@@ -2015,7 +2038,7 @@ export const Keyboard = GObject.registerClass({
     _setEmojiActive(active) {
         this._emojiActive = active;
         this._emojiSelection.visible = this._emojiActive;
-        this._currentLayout.visible = !this._emojiActive
+        this._currentLayout.visible = !this._emojiActive;
     }
 
     _toggleEmoji() {
@@ -2049,13 +2072,14 @@ export const Keyboard = GObject.registerClass({
     vfunc_get_preferred_height(forWidth) {
         const [minH, natH] = super.vfunc_get_preferred_height(forWidth);
 
-        let monitor = Main.layoutManager.keyboardMonitor;
+        const monitor = Main.layoutManager.keyboardMonitor;
         const maxHeight = Main.layoutManager.size_class === SizeClass.XSMALL
             ? monitor.height * 0.55 : monitor.height * 0.33;
 
         return [minH, natH > maxHeight ? maxHeight : natH];
     }
-/*
+
+    /*
     vfunc_allocate(box) {
         const monitor = Main.layoutManager.keyboardMonitor;
 
@@ -2071,7 +2095,6 @@ export const Keyboard = GObject.registerClass({
     }
 */
     _relayout() {
-
         let [nCols, nRows] = this._currentPage.getRatio();
 
         const monitor = Main.layoutManager.keyboardMonitor;
@@ -2104,14 +2127,12 @@ export const Keyboard = GObject.registerClass({
                     nCols = 18;
                     nRows = 13;
                 }
-            } else { // layouts with one extra row and terminal row
-                if (monitor.width > monitor.height) {
-                    nCols = 3;
-                    nRows = 1;
-                } else {
-                    nCols = 18;
-                    nRows = 15;
-                }
+            } else if (monitor.width > monitor.height) { // layouts with one extra row and terminal row
+                nCols = 3;
+                nRows = 1;
+            } else {
+                nCols = 18;
+                nRows = 15;
             }
         }
 
@@ -2191,6 +2212,11 @@ export const Keyboard = GObject.registerClass({
     _open() {
         if (!this._keyboardRequested)
             return;
+
+        if (this._bottomPanelBox) {
+            this._bottomPanelBox.child.visible =
+                !Main.overview.visible && Main.sessionMode.hasBottomPanel;
+        }
 
         this._animateShow();
 
@@ -2329,11 +2355,11 @@ export const Keyboard = GObject.registerClass({
             const frameRect = window.get_frame_rect();
             const workArea = window.get_work_area_current_monitor();
 
-            this._bla = this.connect("notify::allocation", () => {
-                const frameRect = window.get_frame_rect();
-                const workArea = window.get_work_area_current_monitor();
+            this._bla = this.connect('notify::allocation', () => {
+                const currentFrameRect = window.get_frame_rect();
+                const currentWorkArea = window.get_work_area_current_monitor();
 
-                window.move_resize_frame(false, frameRect.x, workArea.y, frameRect.width, workArea.height - (this.allocation.get_height() - (this._bottomPanelBox?.allocation.get_height() ?? 0)));
+                window.move_resize_frame(false, currentFrameRect.x, currentWorkArea.y, currentFrameRect.width, currentWorkArea.height - (this.allocation.get_height() - this._bottomPanelBox.allocation.get_height()));
             });
 
             window.unmaximize(Meta.MaximizeFlags.VERTICAL);
@@ -2346,8 +2372,6 @@ export const Keyboard = GObject.registerClass({
 
             window.maximize(Meta.MaximizeFlags.VERTICAL);
             delete window.__keyboardMoved;
-
-
         }
 
         this._windowMovedId = this._focusTracker.connect('window-maximize-changed', () => {
@@ -2365,7 +2389,6 @@ export const Keyboard = GObject.registerClass({
         if (this._focusWindow)
             this._animateWindow(this._focusWindow, false);
 
-        const windowActor = window?.get_compositor_private();
         this._focusWindow = window;
 
         if (this._focusWindow && this._keyboardVisible && !Main.overview.visible)
@@ -2422,13 +2445,12 @@ export const Keyboard = GObject.registerClass({
         }
 
         if (show && !this._notifyAllocationPopoverId) {
-            this._notifyAllocationPopoverId = this.connect("notify::allocation",
+            this._notifyAllocationPopoverId = this.connect('notify::allocation',
                 () => this._animatePopovers(true));
         } else if (!show && this._notifyAllocationPopoverId) {
             this.disconnect(this._notifyAllocationPopoverId);
             delete this._notifyAllocationPopoverId;
         }
-
     }
 });
 
