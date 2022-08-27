@@ -618,6 +618,12 @@ export const SearchResultsView = GObject.registerClass({
             child: this._content,
         });
 
+        if (Main.keyboard._keyboard) {
+            const panGesture = this._scrollView.get_pan_gesture();
+            Main.keyboard._keyboard._panGesture.can_not_cancel(panGesture);
+            panGesture.can_not_cancel(Main.keyboard._keyboard._panGesture);
+        }
+
         this.add_child(this._scrollView);
 
         this._statusContainer = new St.BoxLayout({
