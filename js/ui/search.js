@@ -628,7 +628,6 @@ export const SearchResultsView = GObject.registerClass({
             x_expand: true,
             y_expand: true,
             x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
         });
 
         this._statusSpinner = new Spinner(SEARCH_SPINNER_SIZE);
@@ -977,11 +976,6 @@ class ProviderInfo extends St.Button {
         });
         this.set_child(this._content);
 
-        const icon = new St.Icon({
-            icon_size: this.PROVIDER_ICON_SIZE,
-            gicon: provider.appInfo.get_icon(),
-        });
-
         const detailsBox = new St.BoxLayout({
             style_class: 'list-search-provider-details',
             orientation: Clutter.Orientation.VERTICAL,
@@ -1000,9 +994,9 @@ class ProviderInfo extends St.Button {
         this._moreLabel = new St.Label({x_align: Clutter.ActorAlign.START});
 
         detailsBox.add_child(nameLabel);
-        //detailsBox.add_child(this._moreLabel);
+        // detailsBox.add_child(this._moreLabel);
 
-        //this._content.add_child(icon);
+        // this._content.add_child(icon);
         this._content.add_child(detailsBox);
     }
 
