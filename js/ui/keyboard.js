@@ -2301,6 +2301,8 @@ export const Keyboard = GObject.registerClass({
     }
 
     setSuggestionsVisible(visible) {
+        if (this._suggestions)
+            this._suggestions.visible = visible;
         this._suggestions?.setVisible(visible);
     }
 
