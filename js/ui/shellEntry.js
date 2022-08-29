@@ -152,6 +152,12 @@ export function addContextMenu(entry, params) {
     entry.add_action_full(
         'menu-click-gesture', Clutter.EventPhase.CAPTURE, clickGesture);
 
+    const longPressGesture = new Clutter.LongPressGesture();
+    longPressGesture.connect('recognize', () =>
+        entry.menu.open());
+
+    entry.add_action(longPressGesture);
+
     entry.connect('popup-menu', actor => _onPopup(actor, entry));
 
     entry.connect('destroy', () => {
