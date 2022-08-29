@@ -121,6 +121,7 @@ export class WindowPreview extends Shell.WindowPreview {
 
         this._updateAttachedDialogs();
 
+        /*
         this._panGesture = new Clutter.PanGesture({
             pan_axis: Clutter.PanAxis.Y,
             max_n_points: 1,
@@ -131,6 +132,7 @@ export class WindowPreview extends Shell.WindowPreview {
         this._panGesture.connect('end', this._panEnd.bind(this));
         this._panGesture.connect('cancel', this._panCancel.bind(this));
         this.add_action(this._panGesture);
+*/
 
         this.connect('destroy', this._onDestroy.bind(this));
 
