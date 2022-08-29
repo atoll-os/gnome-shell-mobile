@@ -667,9 +667,12 @@ export const UnlockDialog = GObject.registerClass({
 
         this._activePage = null;
 
-        const clickGesture = new Clutter.ClickGesture();
-        clickGesture.connect('recognize', () => this._showPrompt());
-        this.add_action(clickGesture);
+        this._clickGesture = new Clutter.ClickGesture();
+        this._clickGesture.connect('should-handle-sequence', (_gesture, event) => {
+            return event.type() === Clutter.EventType.BUTTON_PRESS;
+        });
+        this._clickGesture.connect('recognize', () => this._showPrompt());
+        this.add_action(this._clickGesture);
 
         // Background
         this._backgroundGroup = new Clutter.Actor();
@@ -927,6 +930,8 @@ export const UnlockDialog = GObject.registerClass({
 
         this._activePage = this._clock;
 
+        this._clickGesture.enabled = true;
+
         this._adjustment.ease(0, {
             duration: CROSSFADE_TIME,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
@@ -941,6 +946,8 @@ export const UnlockDialog = GObject.registerClass({
             return;
 
         this._activePage = this._promptBox;
+
+        this._clickGesture.enabled = false;
 
         this._adjustment.ease(1, {
             duration: CROSSFADE_TIME,
@@ -1080,6 +1087,8 @@ export const UnlockDialog = GObject.registerClass({
         this._activePage = endProgress
             ? this._promptBox
             : this._clock;
+
+        this._clickGesture.enabled = this._activePage === this._clock;
 
         this._adjustment.ease(endProgress, {
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
