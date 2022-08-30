@@ -427,33 +427,21 @@ const WorkspaceTracker = GObject.registerClass({
     _maybeRemoveWorkspace(workspace) {
         const workspaceManager = global.workspace_manager;
 
-log("WS: MAYBE remove removing ws " + workspace.workspace_index);
-
-        if (this._updatesBlocked) {
-log("WS: nope, updates are blocked");
+        if (this._updatesBlocked)
             return;
-}
 
-
-        if (workspace._appStartingUp) {
-log("WS: nope, has a startup sequence");
+        if (workspace._startupSequenceTimeoutId)
             return;
-}
 
-        if (workspace._splashscreenGraceTimeoutId) {
-log("WS: nope, there's a grace timeout");
+        if (workspace._splashscreenGraceTimeoutId)
             return;
-}
 
-        if (this._workspaceHasOwnWindows(workspace)) {
-log("WS: nope, its occupied");
+        if (this._workspaceHasOwnWindows(workspace))
             return;
-}
+
         if (this._useSingleWindowWorkspaces) {
-            if (workspace._newTilingWorkspaceTimeoutId) {
-    log("WS: nope, has window added timeout");
+            if (workspace._newTilingWorkspaceTimeoutId)
                 return;
-    }
 
             if (workspace._appOpeningOverlay) {
                 workspace._appOpeningOverlay.destroy(),
@@ -588,6 +576,13 @@ log("WS: nope, its occupied");
         }
 
         window._laterDone = true;
+
+        /* Little hack: Since startup sequences tend to never finish due to various bugs, pretend they finished
+         * when a window gets opened on the workspace */
+        if (workspace._startupSequenceTimeoutId) {
+            GLib.source_remove(workspace._startupSequenceTimeoutId);
+            delete workspace._startupSequenceTimeoutId;
+        }
 
         let windowData = this._windowData.get(window);
         if (!windowData) {
@@ -849,7 +844,7 @@ log("WindowManager: shown");
          * reserved already, use it.
          */
         if (this._workspaces.length === 1 &&
-            !this._workspaces[0]._appStartingUp &&
+            !this._workspaces[0]._startupSequenceTimeoutId &&
             !this._workspaces[0]._splashscreenGraceTimeoutId &&
             !this._workspaces[0]._newTilingWorkspaceTimeoutId &&
             !this._workspaceHasOwnWindows(this._workspaces[0])) {
@@ -903,7 +898,7 @@ log("WS: created app workspace index " + newWorkspaceIndex);
         if (!this._workspaces[index])
             throw new Error();
 
-        if (this._workspaces[index]._appStartingUp)
+        if (this._workspaces[index]._startupSequenceTimeoutId)
             throw new Error();
 
         if (this._workspaces[index]._splashscreenGraceTimeoutId)
@@ -983,10 +978,17 @@ log("WS: created app workspace index " + newWorkspaceIndex);
                     delete workspace._newTilingWorkspaceTimeoutId;
                 }
 
-                workspace._appStartingUp = true;
-            } else if (workspace._appStartingUp) {
-                log("WS: STARTUP: startup sequence got completed or removed, app might have started");
-                delete workspace._appStartingUp;
+                /* Startup sequences can take veeery long to time out, so we use our own here */
+                if (!workspace._startupSequenceTimeoutId) {
+                    workspace._startupSequenceTimeoutId = GLib.timeout_add(
+                        GLib.PRIORITY_DEFAULT, 10000, () => {
+                            this._maybeRemoveWorkspace(workspace);
+                            return GLib.SOURCE_REMOVE;
+                        });
+                }
+            } else if (workspace._startupSequenceTimeoutId) {
+                GLib.source_remove(workspace._startupSequenceTimeoutId);
+                delete workspace._startupSequenceTimeoutId;
                 this._maybeRemoveWorkspace(workspace);
             }
         });
