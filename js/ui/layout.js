@@ -332,6 +332,11 @@ export const LayoutManager = GObject.registerClass({
             reactive: true,
             opacity: Main.sessionMode.hasBottomPanel ? 255 : 0,
         });
+        const updateBottomPanelHeight = () => {
+            this.bottomPanelBox.height = this.size_class === SizeClass.XSMALL ? -1 : 0;
+        };
+        this.connect('notify::size-class', updateBottomPanelHeight);
+        updateBottomPanelHeight();
 
         this._settings = new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
