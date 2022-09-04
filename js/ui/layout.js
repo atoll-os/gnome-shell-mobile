@@ -338,18 +338,19 @@ export const LayoutManager = GObject.registerClass({
         this.connect('notify::size-class', updateBottomPanelHeight);
         updateBottomPanelHeight();
 
+        this._bottomPanelInhibitCount = 0;
+
         this._settings = new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
         });
 
         const updateColorScheme = () => {
             const colorScheme = this._settings.get_string('color-scheme');
-            const darkMode = colorScheme === 'prefer-dark';
             if (colorScheme === 'prefer-dark')
                 this.bottomPanelBox.add_style_class_name('dark-mode-enabled');
             else
                 this.bottomPanelBox.remove_style_class_name('dark-mode-enabled');
-        }
+        };
 
         this._settings.connect('changed::color-scheme',
             updateColorScheme);
@@ -472,8 +473,22 @@ export const LayoutManager = GObject.registerClass({
         }));
     }
 
+    inhibitShowBottomPanel() {
+        this._bottomPanelInhibitCount++;
+
+        this.bottomPanelBox.opacity = 0;
+    }
+
+    uninhibitShowBottomPanel() {
+        this._bottomPanelInhibitCount--;
+
+        if (this._bottomPanelInhibitCount === 0)
+            this.maybeShowBottomPanel();
+    }
+
     maybeShowBottomPanel() {
         if (Main.overview.visible ||
+            this._bottomPanelInhibitCount > 0 ||
             !Main.sessionMode.hasBottomPanel)
             return;
 
@@ -497,6 +512,7 @@ export const LayoutManager = GObject.registerClass({
             else
                 this.maybeShowBottomPanel();
         });
+        global.window_manager.connect('switch-workspace', this.maybeShowBottomPanel.bind(this));
     }
 
     showOverview() {

@@ -182,18 +182,45 @@ class AppStartupAnimation extends St.Widget {
 
         this._workspace = workspace;
 
+        this._bottomPanelBox = new St.Bin({
+            name: 'bottomPanelBox',
+            reactive: true,
+            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
+        });
+        this._bottomPanelBox.add_constraint(new Clutter.AlignConstraint({
+            source: this,
+            align_axis: Clutter.AlignAxis.X_AXIS,
+            factor: 0.5,
+        }));
+        this._bottomPanelBox.add_constraint(new Clutter.AlignConstraint({
+            source: this,
+            align_axis: Clutter.AlignAxis.Y_AXIS,
+            factor: 1,
+        }));
+
+        this._bottomPanelBox.child = new St.Widget({
+            name: 'bottomPanelLine',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
+        });
+        this.add_child(this._bottomPanelBox);
+
         this._settings = new Gio.Settings({
             schema_id: 'org.gnome.desktop.interface',
         });
 
         const updateColorScheme = () => {
             const colorScheme = this._settings.get_string('color-scheme');
-            const darkMode = colorScheme === 'prefer-dark';
-            if (colorScheme === 'prefer-dark')
+            if (colorScheme === 'prefer-dark') {
                 this.add_style_class_name('dark-mode-enabled');
-            else
+                this._bottomPanelBox.add_style_class_name('dark-mode-enabled');
+            } else {
                 this.remove_style_class_name('dark-mode-enabled');
-        }
+                this._bottomPanelBox.remove_style_class_name('dark-mode-enabled');
+            }
+        };
 
         this._settings.connect('changed::color-scheme',
             updateColorScheme);
@@ -225,6 +252,9 @@ class AppStartupAnimation extends St.Widget {
 
         this.connect('destroy', () => {
             global.window_manager.disconnect(wmId);
+
+            if (this._animatedIn && !this._animatedOut)
+                Main.layoutManager.uninhibitShowBottomPanel();
         });
     }
 
@@ -235,10 +265,12 @@ class AppStartupAnimation extends St.Widget {
 
     animateIn(existingAppIcon) {
         if (this._animatedIn)
-            throw new Error("May only call animateIn() once");
+            throw new Error('May only call animateIn() once');
 
         const existingAppIconDestroyId = existingAppIcon.connect('destroy',
-            () => { existingAppIcon = null; });
+            () => {
+                existingAppIcon = null;
+            });
 
         const iconExtents = existingAppIcon.get_transformed_extents();
         existingAppIcon.opacity = 0;
@@ -256,7 +288,7 @@ class AppStartupAnimation extends St.Widget {
             mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
         });
 
-        const workArea = Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryMonitor)
+        const workArea = Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryMonitor);
         this.ease({
             width: workArea.width,
             height: Main.layoutManager.primaryMonitor.height - workArea.y,
@@ -272,6 +304,16 @@ class AppStartupAnimation extends St.Widget {
             },
         });
 
+        this._bottomPanelBox.scale_x = 0;
+        this._bottomPanelBox.scale_y = 0;
+        this._bottomPanelBox.ease({
+            scale_x: 1,
+            scale_y: 1,
+            mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+            duration: 400,
+        });
+
+        Main.layoutManager.inhibitShowBottomPanel();
         this._animatedIn = true;
     }
 
@@ -281,7 +323,7 @@ class AppStartupAnimation extends St.Widget {
             return Promise.resolve();
 
         return new Promise(resolve => {
-            const id = existingTransition.connect('stopped', (finished) => {
+            const id = existingTransition.connect('stopped', () => {
                 existingTransition.disconnect(id);
                 resolve();
             });
@@ -290,10 +332,11 @@ class AppStartupAnimation extends St.Widget {
 
     animateOutAndDestroy() {
         if (this._animatedOut)
-            throw new Error("May only call animateOut() once");
+            throw new Error('May only call animateOut() once');
 
         this._animatedOut = true;
 
+        Main.layoutManager.uninhibitShowBottomPanel();
         this.ease({
             opacity: 0,
             duration: 350,
@@ -359,7 +402,7 @@ const WorkspaceTracker = GObject.registerClass({
 
     _redoLayout() {
         if (this.singleWindowWorkspaces && !Meta.prefs_get_dynamic_workspaces()) {
-            log("Disallowing single window workspaces: Dynamic workspaces are disabled");
+            log('Disallowing single window workspaces: Dynamic workspaces are disabled');
             this._useSingleWindowWorkspaces = false;
         } else {
             this._useSingleWindowWorkspaces = this.singleWindowWorkspaces;
@@ -446,7 +489,7 @@ const WorkspaceTracker = GObject.registerClass({
                 return;
 
             if (workspace._appOpeningOverlay) {
-                workspace._appOpeningOverlay.destroy(),
+                workspace._appOpeningOverlay.destroy();
                 delete workspace._appOpeningOverlay;
             }
 
@@ -802,7 +845,7 @@ const WorkspaceTracker = GObject.registerClass({
                 const rectGood = frameRect.width === workArea.width && frameRect.height === workArea.height;
                 const shouldWaitForSizeChange = window.maximized_vertically && window.maximized_horizontally && !rectGood;
 
-                const isWayland = window.toString().includes("MetaWindowWayland");
+                const isWayland = window.toString().includes('MetaWindowWayland');
                 if (isWayland && (!window.get_compositor_private() || !window.get_compositor_private().visible))
                     workspace._waitForWindowToShow = true;
 
@@ -817,12 +860,10 @@ const WorkspaceTracker = GObject.registerClass({
                             return GLib.SOURCE_REMOVE;
                         });
                     }
+                } else if (!workspace._waitForWindowToShow) {
+                    this._animateOutStartupOverlay(workspace);
                 } else {
-                    if (!workspace._waitForWindowToShow) {
-                        this._animateOutStartupOverlay(workspace);
-                    } else {
-                        // we'll wait for the "shown" signal and then animate out
-                    }
+                    // we'll wait for the "shown" signal and then animate out
                 }
             }
 
@@ -875,15 +916,15 @@ const WorkspaceTracker = GObject.registerClass({
                     });
             } else {
                 if (window._content && !Main.overview.visible) {
-                    let actorClone = new St.Widget({ content: window._content, });
-            //        actorClone.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);
+                    const actorClone = new St.Widget({content: window._content});
+                    //        actorClone.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);
                     actorClone.set_position(window._rect.x, window._rect.y);
                     actorClone.set_size(window._rect.width, window._rect.height);
                     actorClone.set_pivot_point(0.5, 0.5);
 
                     Main.uiGroup.add_child(actorClone);
                     Main.uiGroup.set_child_above_sibling(actorClone, Main.layoutManager.overviewGroup);
-                 /*   actorClone.ease({
+                    /*   actorClone.ease({
                         scale_x: 0.8,
                         scale_y: 0.8,
                         duration: 200,
@@ -992,7 +1033,7 @@ const WorkspaceTracker = GObject.registerClass({
         this._workspaces.splice(index, 1);
     }
 
-    _workspaceSwitched(shellwm, fromIndex, toIndex, direction) {
+    _workspaceSwitched(shellwm, fromIndex, _toIndex, _direction) {
         if (!Meta.prefs_get_dynamic_workspaces())
             return;
 
@@ -1002,7 +1043,7 @@ const WorkspaceTracker = GObject.registerClass({
             this._maybeRemoveWorkspace(workspaceManager.get_workspace_by_index(fromIndex));
     }
 
-    _startupSequenceChanged(windowTracker, startupSequence) {
+    _startupSequenceChanged(_windowTracker, _startupSequence) {
         if (!Meta.prefs_get_dynamic_workspaces())
             return;
 
@@ -1014,7 +1055,7 @@ const WorkspaceTracker = GObject.registerClass({
          */
 
         const sequences = Shell.WindowTracker.get_default().get_startup_sequences();
-   /*     const workspacesStartingUp = [];
+        /*     const workspacesStartingUp = [];
         for (const sequence of sequences) {
             if (sequence.get_completed())
                 continue;
@@ -1634,7 +1675,7 @@ export class WindowManager {
             if (this._inhibitWorkspaceSwitch)
                 return;
 
-            Main.overview.cancelSwitchWorkspace()
+            Main.overview.cancelSwitchWorkspace();
         });
     }
 
@@ -2335,12 +2376,12 @@ export class WindowManager {
         return !(this._allowedKeybindings[binding.get_name()] & Main.actionMode);
     }
 
-    _switchWorkspace(shellwm, from, to, direction) {
+    _switchWorkspace(shellwm, _from, _to, _direction) {
         if (!Main.sessionMode.hasWorkspaces || this._inhibitWorkspaceSwitch) {
             shellwm.completed_switch_workspace();
             return;
         }
-        Main.overview.switchToActiveWorkspace(true, (finished) =>
+        Main.overview.switchToActiveWorkspace(true, () =>
             shellwm.completed_switch_workspace());
     }
 
