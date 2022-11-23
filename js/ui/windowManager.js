@@ -1016,6 +1016,10 @@ const WorkspaceTracker = GObject.registerClass({
         return newWorkspace;
     }
 
+    getStartupAnimationForWorkspace(workspace) {
+        return workspace._appOpeningOverlay;
+    }
+
     _workspaceAdded(workspaceManager, index) {
         const newWorkspace = workspaceManager.get_workspace_by_index(index);
 
