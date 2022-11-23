@@ -134,11 +134,6 @@ export const SearchController = GObject.registerClass({
             'may-recognize', () => this._maybeCancelSearch());
     }
 
-    prepareToEnterOverview() {
-        this.reset();
-        this._setSearchActive(false);
-    }
-
     prepareToLeaveOverview() {
         this._setSearchActive(false);
     }
