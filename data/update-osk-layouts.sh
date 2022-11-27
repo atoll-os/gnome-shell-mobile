@@ -12,14 +12,14 @@ TMP_GRESOURCE_FILE=".$GRESOURCE_FILE.tmp"
 cd `dirname $0`
 
 # Ensure work/dest dirs
-rm -rf $WORKDIR
+#rm -rf $WORKDIR
 mkdir -p $WORKDIR
 mkdir -p "osk-layouts"
 
 # Download stuff on the work dir
 pushd $WORKDIR
-gio copy $CLDR_LAYOUTS_TARBALL .
-unzip keyboards.zip
+[ -f keyboards.zip ] || gio copy "$CLDR_LAYOUTS_TARBALL" keyboards.zip
+unzip -o keyboards.zip
 popd
 
 # Transform to JSON files
