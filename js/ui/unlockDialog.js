@@ -867,6 +867,10 @@ export const UnlockDialog = GObject.registerClass({
 
     _ensureAuthPrompt() {
         if (!this._authPrompt) {
+            this._pinUnlockKeyboard = new AuthPrompt.PinUnlockKeyboard();
+            this._pinUnlockKeyboard.y_align = Clutter.ActorAlign.CENTER;
+            this._pinUnlockKeyboard.x_align = Clutter.ActorAlign.CENTER;
+
             this._authPrompt = new AuthPrompt.AuthPrompt(this._gdmClient,
                 AuthPrompt.AuthPromptMode.UNLOCK_ONLY);
             this._authPrompt.connect('failed', this._fail.bind(this));
@@ -874,7 +878,31 @@ export const UnlockDialog = GObject.registerClass({
             this._authPrompt.connect('reset', this._onReset.bind(this));
             this._authPrompt.connect('loading', this._onLoading.bind(this));
             this._authPrompt.connect('mechanisms-changed', this._onMechanismsChanged.bind(this));
+
+            this._pinUnlockKeyboard.connect('char', (k, char) => {
+                this._authPrompt.addCharacter(char);
+
+                if (this._authPrompt._entry.clutter_text.buffer.get_length() === 6)
+                    this._authPrompt._entry.clutter_text.activate();
+            });
+            this._pinUnlockKeyboard.connect('delete-last', () => {
+                this._authPrompt.deleteLastCharacter();
+            });
+            this._pinUnlockKeyboard.connect('delete-all', () => {
+                this._authPrompt.clear();
+            });
+
             this._promptBox.insert_child_at_index(this._authPrompt, 0);
+            this._promptBox.insert_child_at_index(this._pinUnlockKeyboard, 1);
+
+            if (Main.layoutManager.size_class === SizeClass.XSMALL) {
+                this._pinUnlockKeyboard.show();
+                this._authPrompt.y_align = Clutter.ActorAlign.END;
+                this._authPrompt.y_expand = false;
+            } else {
+                this._authPrompt.y_align = Clutter.ActorAlign.CENTER;
+                this._pinUnlockKeyboard.hide();
+            }
         }
 
         const {verificationStatus} = this._authPrompt;
@@ -901,6 +929,11 @@ export const UnlockDialog = GObject.registerClass({
             this._authPrompt.destroy();
             this._authPrompt = null;
             this._authIndicatorButton.clearItems();
+        }
+
+        if (this._pinUnlockKeyboard) {
+            this._pinUnlockKeyboard.destroy();
+            this._pinUnlockKeyboard = null;
         }
     }
 
