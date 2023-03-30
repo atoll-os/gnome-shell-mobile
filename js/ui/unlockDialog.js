@@ -730,7 +730,6 @@ export const UnlockDialog = GObject.registerClass({
             label: _('Switch User…'),
         });
         this._otherUserButton.connect('clicked', this._otherUserClicked.bind(this));
-        this._bottomButtonGroup.add_child(this._otherUserButton);
 
         // Login Options button
         this._authMenuButton = new AuthMenuButton.AuthMenuButton({
@@ -785,6 +784,7 @@ export const UnlockDialog = GObject.registerClass({
         mainBox.add_constraint(new Layout.MonitorConstraint({primary: true}));
         mainBox.add_child(this._stack);
         mainBox.add_child(this._notificationsBox);
+        mainBox.add_child(this._otherUserButton);
         mainBox.add_child(this._authIndicatorButton);
         mainBox.add_child(this._bottomButtonGroup);
         mainBox.layout_manager = new UnlockDialogLayout(
@@ -792,6 +792,7 @@ export const UnlockDialog = GObject.registerClass({
             this._notificationsBox,
             this._authIndicatorButton,
             this._bottomButtonGroup);
+
         this.add_child(mainBox);
 
         this._idleMonitor = global.backend.get_core_idle_monitor();

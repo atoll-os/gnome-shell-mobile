@@ -74,6 +74,10 @@ $_gdm_dialog_width: 21em;
     padding: 0;
   }
 
+  &.switch-user-button {
+    margin: 24px;
+  }
+
   &.cancel-button {
     padding: $base_padding * 2;
     margin: 0.5em 0;
