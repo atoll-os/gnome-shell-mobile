@@ -507,35 +507,39 @@ class UnlockStack extends Shell.Stack {
 
 const UnlockDialogLayout = GObject.registerClass(
 class UnlockDialogLayout extends Clutter.LayoutManager {
-    _init(stack, notifications, authIndicatorButton, bottomButtonGroup) {
+    _init(clock, notifications) {
         super._init();
 
-        this._stack = stack;
+        this._clock = clock;
         this._notifications = notifications;
-        this._authIndicatorButton = authIndicatorButton;
-        this._bottomButtonGroup = bottomButtonGroup;
     }
 
     vfunc_get_preferred_width(container, forHeight) {
-        return this._stack.get_preferred_width(forHeight);
+        return this._clock.get_preferred_width(forHeight);
     }
 
     vfunc_get_preferred_height(container, forWidth) {
-        return this._stack.get_preferred_height(forWidth);
+        return this._clock.get_preferred_height(forWidth);
     }
 
     vfunc_allocate(container, box) {
         const [width, height] = box.get_size();
 
-        const centerY = height / 2.0;
+        const tenthOfHeight = height / 10.0;
+        const thirdOfHeight = height / 3.0;
 
-        const [, , stackWidth, stackHeight] =
-            this._stack.get_preferred_size();
+        let [, , clockWidth, clockHeight] =
+            this._clock.get_preferred_size();
+
+        if (this._clock.needs_expand(Clutter.Orientation.HORIZONTAL))
+            clockWidth = width;
+        if (this._clock.needs_expand(Clutter.Orientation.VERTICAL))
+            clockHeight = height;
 
         const [, , notificationsWidth, notificationsHeight] =
             this._notifications.get_preferred_size();
 
-        const columnWidth = Math.max(stackWidth, notificationsWidth);
+        const columnWidth = Math.max(clockWidth, notificationsWidth);
 
         const columnX1 = Math.floor((width - columnWidth) / 2.0);
         const actorBox = new Clutter.ActorBox();
@@ -547,7 +551,7 @@ class UnlockDialogLayout extends Clutter.LayoutManager {
         // Notifications
         const maxNotificationsHeight = Math.min(
             notificationsHeight,
-            Math.max(0, height - stackY - stackHeight));
+            height - tenthOfHeight - clockHeight);
 
         actorBox.x1 = columnX1;
         actorBox.y1 = height - maxNotificationsHeight;
@@ -557,48 +561,16 @@ class UnlockDialogLayout extends Clutter.LayoutManager {
         this._notifications.allocate(actorBox);
 
         // Authentication Box
+        const clockY = Math.min(
+            thirdOfHeight,
+            height - clockHeight - maxNotificationsHeight);
+
         actorBox.x1 = columnX1;
-        actorBox.y1 = stackY;
+        actorBox.y1 = clockY;
         actorBox.x2 = columnX1 + columnWidth;
-        actorBox.y2 = stackY + stackHeight;
+        actorBox.y2 = clockY + clockHeight;
 
-        this._stack.allocate(actorBox);
-
-        // Auth Indicator button (bottom start)
-        if (this._authIndicatorButton.visible) {
-            const [, , natWidth, natHeight] =
-                this._authIndicatorButton.get_preferred_size();
-
-            const textDirection = this._authIndicatorButton.get_text_direction();
-            if (textDirection === Clutter.TextDirection.RTL)
-                actorBox.x1 = box.x2 - natWidth;
-            else
-                actorBox.x1 = box.x1;
-
-            actorBox.y1 = box.y2 - natHeight;
-            actorBox.x2 = actorBox.x1 + natWidth;
-            actorBox.y2 = actorBox.y1 + natHeight;
-
-            this._authIndicatorButton.allocate(actorBox);
-        }
-
-        // bottom button group, (has login options and switch user buttons) (bottom end)
-        if (this._bottomButtonGroup.visible) {
-            const [, , natWidth, natHeight] =
-                this._bottomButtonGroup.get_preferred_size();
-
-            const textDirection = this._bottomButtonGroup.get_text_direction();
-            if (textDirection === Clutter.TextDirection.RTL)
-                actorBox.x1 = box.x1;
-            else
-                actorBox.x1 = box.x2 - natWidth;
-
-            actorBox.y1 = box.y2 - natHeight;
-            actorBox.x2 = actorBox.x1 + natWidth;
-            actorBox.y2 = actorBox.y1 + natHeight;
-
-            this._bottomButtonGroup.allocate(actorBox);
-        }
+        this._clock.allocate(actorBox);
     }
 });
 
@@ -700,19 +672,28 @@ export const UnlockDialog = GObject.registerClass({
         this._promptBox.set_pivot_point(0.5, 0.5);
         this._promptBox.hide();
 
-        this._clock = new Clock();
-        this._clock.set_pivot_point(0.5, 0.5);
+        // Notifications
+        this._notificationsBox = new NotificationsBox();
+        this._notificationsBox.connect('wake-up-screen', () => this.emit('wake-up-screen'));
 
-        this._stack = new UnlockStack(this._promptBox, this._clock);
+        this._clockNotificationsBox = new St.Widget();
+        this._clock = new Clock();
+        this._clock.x_expand = true;
+        this._clockNotificationsBox.set_pivot_point(0.5, 0.5);
+        this._clockNotificationsBox.add_child(this._clock);
+        this._clockNotificationsBox.add_child(this._notificationsBox);
+
+        this._stack = new UnlockStack(this._promptBox, this._clockNotificationsBox);
         this._showClock();
+
+        this._clockNotificationsBox.layout_manager = new UnlockDialogLayout(
+            this._clock,
+            this._notificationsBox);
 
         this.allowCancel = false;
 
         Main.ctrlAltTabManager.addGroup(this, _('Unlock Window'), 'dialog-password-symbolic');
 
-        // Notifications
-        this._notificationsBox = new NotificationsBox();
-        this._notificationsBox.connect('wake-up-screen', () => this.emit('wake-up-screen'));
 
         this._bottomButtonGroup = new St.BoxLayout({
             style_class: 'login-dialog-bottom-button-group',
@@ -755,6 +736,9 @@ export const UnlockDialog = GObject.registerClass({
         });
         this._authIndicatorButton.set_pivot_point(0.5, 0.5);
 
+        this._promptBox.add_child(this._bottomButtonGroup);
+        this._promptBox.add_child(this._authIndicatorButton);
+
         this._screenSaverSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.screensaver'});
 
         this._screenSaverSettings.connectObject('changed::user-switch-enabled',
@@ -780,18 +764,10 @@ export const UnlockDialog = GObject.registerClass({
         this._updateAuthBlocked();
 
         // Main Box
-        const mainBox = new St.Widget();
+        const mainBox = new St.BoxLayout();
         mainBox.add_constraint(new Layout.MonitorConstraint({primary: true}));
         mainBox.add_child(this._stack);
-        mainBox.add_child(this._notificationsBox);
         mainBox.add_child(this._otherUserButton);
-        mainBox.add_child(this._authIndicatorButton);
-        mainBox.add_child(this._bottomButtonGroup);
-        mainBox.layout_manager = new UnlockDialogLayout(
-            this._stack,
-            this._notificationsBox,
-            this._authIndicatorButton,
-            this._bottomButtonGroup);
 
         this.add_child(mainBox);
 
@@ -896,7 +872,7 @@ export const UnlockDialog = GObject.registerClass({
             this._authPrompt.connect('reset', this._onReset.bind(this));
             this._authPrompt.connect('loading', this._onLoading.bind(this));
             this._authPrompt.connect('mechanisms-changed', this._onMechanismsChanged.bind(this));
-            this._promptBox.add_child(this._authPrompt);
+            this._promptBox.insert_child_at_index(this._authPrompt, 0);
         }
 
         const {verificationStatus} = this._authPrompt;
@@ -927,10 +903,10 @@ export const UnlockDialog = GObject.registerClass({
     }
 
     _showClock() {
-        if (this._activePage === this._clock)
+        if (this._activePage === this._clockNotificationsBox)
             return;
 
-        this._activePage = this._clock;
+        this._activePage = this._clockNotificationsBox;
 
         this._clickGesture.enabled = true;
 
@@ -961,7 +937,7 @@ export const UnlockDialog = GObject.registerClass({
         this._stack.progress = progress;
 
         this._promptBox.visible = progress > 0;
-        this._clock.visible = progress < 1;
+        this._clockNotificationsBox.visible = progress < 1;
 
         this._otherUserButton.set({
             reactive: progress > 0,
@@ -990,16 +966,8 @@ export const UnlockDialog = GObject.registerClass({
             ...promptMotionParams,
         });
 
-        const clockMotionParams = useMotion
-            ? {
-                scale_x: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * (1 - progress),
-                scale_y: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * (1 - progress),
-                translation_y: -FADE_OUT_TRANSLATION * progress * scaleFactor,
-            } : {};
-
-        this._clock.set({
+        this._clockNotificationsBox.set({
             opacity: 255 * (1 - progress),
-            ...clockMotionParams,
         });
 
         const bottomButtonGroupMotionParams = useMotion
@@ -1088,15 +1056,15 @@ export const UnlockDialog = GObject.registerClass({
     _swipeEnd(tracker, duration, endProgress, endCb) {
         this._activePage = endProgress
             ? this._promptBox
-            : this._clock;
+            : this._clockNotificationsBox;
 
-        this._clickGesture.enabled = this._activePage === this._clock;
+        this._clickGesture.enabled = this._activePage === this._clockNotificationsBox;
 
         this._adjustment.ease(endProgress, {
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             duration,
             onStopped: () => {
-                if (this._activePage === this._clock)
+                if (this._activePage === this._clockNotificationsBox)
                     this._maybeDestroyAuthPrompt();
 
                 endCb();
