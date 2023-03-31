@@ -891,6 +891,9 @@ export const UnlockDialog = GObject.registerClass({
             this._pinUnlockKeyboard.connect('delete-all', () => {
                 this._authPrompt.clear();
             });
+            this._pinUnlockKeyboard.connect('show-full-keyboard', () => {
+                this._authPrompt.mayShowEntry = true;
+            });
 
             this._promptBox.insert_child_at_index(this._authPrompt, 0);
             this._promptBox.insert_child_at_index(this._pinUnlockKeyboard, 1);
@@ -915,6 +918,7 @@ export const UnlockDialog = GObject.registerClass({
                 this._authPrompt.y_align = Clutter.ActorAlign.END;
                 this._authPrompt.y_expand = false;
                 this._authPrompt.user_info_visible = false;
+                this._authPrompt.mayShowEntry = false;
             } else {
                 this._authPrompt.y_align = Clutter.ActorAlign.CENTER;
                 this._pinUnlockKeyboard.hide();
