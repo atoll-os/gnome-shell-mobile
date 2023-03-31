@@ -684,6 +684,8 @@ export const UnlockDialog = GObject.registerClass({
         this._clockNotificationsBox.add_child(this._notificationsBox);
 
         this._stack = new UnlockStack(this._promptBox, this._clockNotificationsBox);
+        this._stack.x_expand = true;
+        this._stack.y_expand = true;
         this._showClock();
 
         this._clockNotificationsBox.layout_manager = new UnlockDialogLayout(
