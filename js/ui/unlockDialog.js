@@ -17,6 +17,7 @@ import * as MessageTray from './messageTray.js';
 import * as SwipeTracker from './swipeTracker.js';
 import {formatDateWithCFormatString} from '../misc/dateUtils.js';
 import {fixMarkup} from '../misc/util.js';
+import {wiggle} from '../misc/animationUtils.js';
 import * as AuthMenuButton from '../gdm/authMenuButton.js';
 import * as AuthPrompt from '../gdm/authPrompt.js';
 import {AuthPromptStatus} from '../gdm/authPrompt.js';
@@ -879,11 +880,15 @@ export const UnlockDialog = GObject.registerClass({
 
             this._authPrompt = new AuthPrompt.AuthPrompt(this._gdmClient,
                 AuthPrompt.AuthPromptMode.UNLOCK_ONLY);
-            this._authPrompt.connect('failed', this._fail.bind(this));
+           // this._authPrompt.connect('failed', this._fail.bind(this));
             this._authPrompt.connect('cancelled', this._fail.bind(this));
             this._authPrompt.connect('reset', this._onReset.bind(this));
             this._authPrompt.connect('loading', this._onLoading.bind(this));
             this._authPrompt.connect('mechanisms-changed', this._onMechanismsChanged.bind(this));
+            this._authPrompt.connect('failed', () => {
+                wiggle(pinEntryIndicator);
+                pinEntryIndicator.setActiveDigits(0);
+            });
 
             this._pinUnlockKeyboard.connect('char', (k, char) => {
                 this._authPrompt.addCharacter(char);
