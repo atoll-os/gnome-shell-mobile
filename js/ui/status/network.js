@@ -660,7 +660,9 @@ class NMModemDeviceItem extends NMDeviceItem {
 
         this._mobileDevice?.connectObject(
             'notify::operator-name', this._sync.bind(this),
-            'notify::signal-quality', () => this.notify('icon-name'), this);
+            'notify::simple-state', () => this.notify('icon-name'),
+            'notify::signal-quality', () => this.notify('icon-name'),
+            'notify::access-technology', () => this.notify('icon-name'), this);
 
         Main.sessionMode.connectObject('updated',
             this._sessionUpdated.bind(this), this);
@@ -668,18 +670,55 @@ class NMModemDeviceItem extends NMDeviceItem {
     }
 
     get icon_name() {
-        switch (this.state) {
-        case NM.ActiveConnectionState.ACTIVATING:
-            return 'network-cellular-acquiring-symbolic';
-        case NM.ActiveConnectionState.ACTIVATED: {
-            const qualityString = signalToIcon(this._mobileDevice.signal_quality);
-            return `network-cellular-signal-${qualityString}-symbolic`;
+        if (this._mobileDevice) {
+            switch (this._mobileDevice.simpleState) {
+            case 'connecting':
+                return 'network-cellular-acquiring-symbolic';
+            case 'connected': {
+                if (this.state === NM.ActiveConnectionState.ACTIVATING) {
+                    return 'network-cellular-acquiring-symbolic';
+                } else if (this.state === NM.ActiveConnectionState.ACTIVATED) {
+                    // When connected to mobile data, we show 3g/4g technology icon.
+                    // When connected to telephony service only we show signal strength.
+                    switch (this._mobileDevice.accessTechnology) {
+                    case 'GSM':
+                        // Not sure GSM itself even does mobile data, but let's not
+                        // make this too complicated..
+                        return 'network-cellular-2g-symbolic';
+                    case '2G':
+                        return 'network-cellular-2g-symbolic';
+                    case '3G':
+                        return 'network-cellular-3g-symbolic';
+                    case '4G':
+                        return 'network-cellular-4g-symbolic';
+                    case '5G':
+                        return 'network-cellular-5g-symbolic';
+                    case 'unknown':
+                    case 'other':
+                        // we don't know this type of network, let's show a generic icon
+                        return 'network-cellular-connected-symbolic';
+                    }
+                } else {
+                    const qualityString = signalToIcon(this._mobileDevice.signal_quality);
+                    return `network-cellular-signal-${qualityString}-symbolic`;
+                }
+                break;
+            }
+            case 'locked':
+                return 'auth-sim-locked-symbolic';
+            case 'initializing':
+                // modem is starting up, this happens after unlocking the SIM
+                // and will take a while. In theory the device might remain in
+                // disabled state afterwards, but it's likely that we'll
+                // enable it immediately after startup, so let's just show
+                // the "aquiring" icon already.
+                return 'network-cellular-acquiring-symbolic';
+            case 'disabled':
+                return 'network-cellular-disabled-symbolic';
+            }
         }
-        default:
-            return this._activeConnection
-                ? 'network-cellular-signal-none-symbolic'
-                : 'network-cellular-disabled-symbolic';
-        }
+
+        return 'network-cellular-disabled-symbolic';
     }
 
     get name() {
@@ -2133,11 +2172,17 @@ class Indicator extends SystemIndicator {
         });
 
         this._primaryIndicator = this._addIndicator();
+        this._secondaryIndicator = this._addIndicator();
         this._vpnIndicator = this._addIndicator();
 
         this._primaryIndicatorBinding = new GObject.BindingGroup();
         this._primaryIndicatorBinding.bind('icon-name',
             this._primaryIndicator, 'icon-name',
+            GObject.BindingFlags.DEFAULT);
+
+        this._secondaryIndicatorBinding = new GObject.BindingGroup();
+        this._secondaryIndicatorBinding.bind('icon-name',
+            this._secondaryIndicator, 'icon-name',
             GObject.BindingFlags.DEFAULT);
 
         this._vpnToggle.bind_property('checked',
@@ -2146,6 +2191,11 @@ class Indicator extends SystemIndicator {
         this._vpnToggle.bind_property('icon-name',
             this._vpnIndicator, 'icon-name',
             GObject.BindingFlags.SYNC_CREATE);
+
+        this._modemToggle.connect('notify::visible', () => {
+            if (this._client)
+                this._updateIcon();
+        });
 
         this._getClient().catch(logError);
     }
@@ -2263,7 +2313,16 @@ class Indicator extends SystemIndicator {
     _updateIcon() {
         const [dev] = this._mainConnection?.get_devices() ?? [];
         const primaryToggle = this._deviceToggles.get(dev?.device_type) ?? null;
+
         this._primaryIndicatorBinding.source = primaryToggle;
+
+        if (primaryToggle !== this._modemToggle && this._modemToggle.visible) {
+            this._secondaryIndicatorBinding.source = this._modemToggle;
+            this._secondaryIndicator.visible = true;
+        } else {
+            this._secondaryIndicatorBinding.source = null;
+            this._secondaryIndicator.visible = false;
+        }
 
         if (!primaryToggle) {
             if (this._client.connectivity === NM.ConnectivityState.FULL)
