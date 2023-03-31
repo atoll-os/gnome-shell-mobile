@@ -259,6 +259,7 @@ export const AuthPrompt = GObject.registerClass({
         this._defaultButtonWellActor = null;
         this._cancelledRetries = 0;
         this._userInfoVisible = true;
+        this._mayShowEntry = true;
 
         this.connect('notify::prompt-step', () => this._updateCancelButton());
 
@@ -442,7 +443,8 @@ export const AuthPrompt = GObject.registerClass({
 
         this._entry = this._passwordEntry;
         this._entryArea.add_child(this._entry);
-        this._entry.grab_key_focus();
+        if (this._entry.visible)
+            this._entry.grab_key_focus();
         this._inactiveEntry = this._textEntry;
 
         this._timedLoginIndicator = new St.Bin({
@@ -595,6 +597,7 @@ export const AuthPrompt = GObject.registerClass({
             this._entry.clutterText.set({text, cursorPosition, selectionBound});
         }
 
+        this._entry.visible = false;
         this._capsLockWarningLabel.visible = secret;
     }
 
@@ -890,7 +893,15 @@ export const AuthPrompt = GObject.registerClass({
         this._authButton.hide();
         this._closeWebLoginDialog();
 
-        this._fadeInElement(this._entryArea);
+        this._entryShouldShow = true;
+        if (this._mayShowEntry) {
+            // updateEntry() hid the entry; the login dialog never flips
+            // mayShowEntry, so show it again here or the field stays
+            // invisible while still taking the typed password
+            this._entry.show();
+            this._fadeInElement(this._entryArea);
+            this._entry.grab_key_focus();
+        }
         this.updateSensitivity({sensitive: true});
     }
 
@@ -945,6 +956,7 @@ export const AuthPrompt = GObject.registerClass({
             this._authList.addItem(key, content);
         }
 
+        this._entryShouldShow = false;
         this._entryArea.hide();
         this._fadeInElement(this._authList);
         this.updateSensitivity({sensitive: true});
@@ -1011,7 +1023,8 @@ export const AuthPrompt = GObject.registerClass({
         authWidget.reactive = sensitive;
 
         if (sensitive) {
-            authWidget.grab_key_focus();
+            if (this._entry.visible)
+                authWidget.grab_key_focus();
         } else {
             this.grab_key_focus();
 
@@ -1144,10 +1157,8 @@ export const AuthPrompt = GObject.registerClass({
     }
 
     addCharacter(unichar) {
-        if (!this._entry.visible)
-            return;
-
-        this._entry.grab_key_focus();
+        if (this._entry.visible)
+            this._entry.grab_key_focus();
         this._entry.clutter_text.insert_unichar(unichar);
     }
 
@@ -1227,5 +1238,18 @@ export const AuthPrompt = GObject.registerClass({
         this._userWell.visible = this._userInfoVisible;
 
         this.notify('user-info-visible');
+    }
+
+    set mayShowEntry(mayShow) {
+        this._mayShowEntry = mayShow;
+
+        if (mayShow && this._entryShouldShow) {
+            this._entry.show();
+            this._entry.grab_key_focus();
+        }
+
+        if (!mayShow) {
+            this._entry.hide();
+        }
     }
 });
