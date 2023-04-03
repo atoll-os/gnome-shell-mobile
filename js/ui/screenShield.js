@@ -146,7 +146,9 @@ export class ScreenShield extends Signals.EventEmitter {
         this._shortLightbox.connect('notify::active', this._onShortLightbox.bind(this));
 
         this._windowTracker = Shell.WindowTracker.get_default();
+        this._windowTracker.connect('tracked-windows-changed', this._appStateChanged.bind(this));
 
+        global.display.connect('window-created', () => GLib.idle_add(0, () => this._appStateChanged()));
 
         this._lockscreenOverlayStack = [];
         this._lockscreenOverlayGroup = new Clutter.Actor({
@@ -435,6 +437,35 @@ export class ScreenShield extends Signals.EventEmitter {
         overlay.surface.visible = overlay.activeData.wasVisible;
 
         delete overlay.activeData;
+    }
+
+    _appStateChanged() {
+        const windows = global.get_window_actors();
+
+        for (const window of windows) {
+            const app = this._windowTracker.get_window_app(window.metaWindow);
+
+            if (app && app.id === 'org.gnome.Calls.desktop') {
+                const window = app.get_windows()[0];
+                if (!window)
+                    return;
+
+                const actor = window.get_compositor_private();
+                if (!actor)
+                    return;
+
+                if (this._lockscreenOverlayStack.findIndex((o) => o.surface === actor) !== -1)
+                    return;
+
+                const fakeOverlay = {
+                    surface: actor,
+                }
+
+                log("LOCKSCREEN: putting a calls window on top of unlockDialog");
+
+                this._lockscreenOverlayCreated(fakeOverlay);
+            }
+        }
     }
 
     _setActive(active) {
