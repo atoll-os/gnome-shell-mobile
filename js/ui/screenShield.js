@@ -205,8 +205,8 @@ export class ScreenShield extends Signals.EventEmitter {
             if (this._lockscreenOverlayStack.length === 0)
                 return false;
 
-            this._prepareLockscreenOverlay();
-            return true;
+            //            this._prepareLockscreenOverlay();
+            return this._lockscreenOverlayStack[this._lockscreenOverlayStack.length - 1].activeData !== undefined;
         }
     }
 
@@ -345,10 +345,13 @@ export class ScreenShield extends Signals.EventEmitter {
 
         // If we're locked and the screen is off, wake the screen. This will
         // in turn show the lockscreen overlay.
-        if (this._becameActiveId !== 0)
-            this._wakeUpScreen();
-        else
+        if (this._becameActiveId !== 0) {
+            this._prepareLockscreenOverlay().catch()
+                .then(() => this._showSurfaceOverlayView(true, false))
+                .finally(() => this._wakeUpScreen());
+        } else {
             this._prepareLockscreenOverlay().catch().then(() => this._showSurfaceOverlayView(true));
+        }
     }
 
     _removeLockscreenOverlay(_surface) {
@@ -841,17 +844,19 @@ export class ScreenShield extends Signals.EventEmitter {
         this.emit('lock-screen-shown');
     }
 
-    async _wakeUpScreen() {
+    _wakeUpScreen() {
         if (!this.active)
             return; // already woken up, or not yet asleep
         this._onUserBecameActive();
 
+        /*
         if (this._isLocked) {
             try {
                 await this._prepareLockscreenOverlay();
                 this._showSurfaceOverlayView(true, false);
             } catch {}
         }
+*/
 
         this.emit('wake-up-screen');
     }
