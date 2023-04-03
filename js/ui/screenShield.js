@@ -58,6 +58,7 @@ export class ScreenShield extends Signals.EventEmitter {
 
         this.actor = Main.layoutManager.screenShieldGroup;
         this.actor.reactive = true;
+        this.actor.style = 'background-color: #191919;';
 
         this._lockScreenState = MessageTray.State.HIDDEN;
         this._lockScreenGroup = new St.Widget({
@@ -148,19 +149,25 @@ export class ScreenShield extends Signals.EventEmitter {
         this._windowTracker = Shell.WindowTracker.get_default();
         this._windowTracker.connect('tracked-windows-changed', this._appStateChanged.bind(this));
 
-        global.display.connect('window-created', () => GLib.idle_add(0, () => this._appStateChanged()));
+        global.display.connect('window-created', () => GLib.idle_add(0, () => {
+            this._appStateChanged();
+
+            return GLib.SOURCE_REMOVE;
+        }));
 
         this._lockscreenOverlayStack = [];
         this._lockscreenOverlayGroup = new Clutter.Actor({
-            background_color: Clutter.color_from_string("black")[1],
-});
+
+        });
         this._lockscreenOverlayGroup.add_constraint(new LayoutManager.MonitorConstraint({
             primary: true,
+            work_area: true,
         }));
-
         this._lockDialogGroup.connect('notify::translation-x', () => {
             this._lockscreenOverlayGroup.translation_x = this._lockDialogGroup.translation_x + (Main.layoutManager.primaryMonitor ? Main.layoutManager.primaryMonitor.width : 0);
         });
+        this._lockscreenOverlayGroup.translation_x = this._lockDialogGroup.translation_x + (Main.layoutManager.primaryMonitor ? Main.layoutManager.primaryMonitor.width : 0);
+
         this.actor.add_child(this._lockscreenOverlayGroup);
         this.actor.add_child(this._lockDialogGroup);
 
@@ -199,12 +206,11 @@ export class ScreenShield extends Signals.EventEmitter {
                 return false;
 
             this._prepareLockscreenOverlay();
+            return true;
         }
-
-        return true;
     }
 
-    _panBegin(gesture) {
+    _panBegin(_gesture) {
         this._panWidth = Main.layoutManager.primaryMonitor.width;
     }
 
@@ -231,7 +237,7 @@ export class ScreenShield extends Signals.EventEmitter {
                     mode: Clutter.AnimationMode.EASE_OUT_EXPO,
                     onComplete: () => {
                         this._showingOverlayGroup = false;
-//                        overlay.emit_closed();
+                        //                        overlay.emit_closed();
                     },
                 });
             } else {
@@ -265,7 +271,7 @@ export class ScreenShield extends Signals.EventEmitter {
         }
     }
 
-    _panCancel(gesture) {
+    _panCancel(_gesture) {
         if (this._showingOverlayGroup)
             this._lockDialogGroup.translation_x = -this._panWidth;
         else
@@ -303,10 +309,9 @@ export class ScreenShield extends Signals.EventEmitter {
         overlay.surface.connect('destroy', () => {
             if (overlay.activeData) {
                 // let's not reparent during destroy
-                delete overlay.surface._origParent;
                 delete overlay.activeData;
 
-                //this._deactivateLockscreenOverlay(overlay);
+                // this._deactivateLockscreenOverlay(overlay);
             }
 
             this._lockscreenOverlayStack.splice(this._lockscreenOverlayStack.indexOf(overlay), 1);
@@ -315,7 +320,7 @@ export class ScreenShield extends Signals.EventEmitter {
                 this._showSurfaceOverlayView(false);
         });
 
-/*
+        /*
         overlay.connect('disallowed', () => {
             if (overlay.activeData)
                 this._deactivateLockscreenOverlay(overlay);
@@ -346,44 +351,46 @@ export class ScreenShield extends Signals.EventEmitter {
             this._prepareLockscreenOverlay().catch().then(() => this._showSurfaceOverlayView(true));
     }
 
-    _removeLockscreenOverlay(surface) {
+    _removeLockscreenOverlay(_surface) {
 
     }
 
-    _reparentToOriginalParent(surface) {
-        if (!surface._origParent)
+    _reparentToOriginalParent(overlay) {
+        if (!overlay.activeData.origParent)
             throw new Error('This is an important one');
 
-        this._lockscreenOverlayGroup.remove_child(surface);
-        surface._origParent.add_child(surface);
-        delete surface._origParent;
+        this._lockscreenOverlayGroup.remove_child(overlay.surface);
+        overlay.activeData.origParent.add_child(overlay.surface);
+
+        overlay.activeData.origParent.disconnect(overlay.activeData.origParentDestroyId);
     }
 
-    _reparentToOverlayGroup(surface) {
-        if (surface._origParent)
+    _reparentToOverlayGroup(overlay) {
+        if (overlay.activeData.origParent)
             throw new Error('This is an important one');
 
-        if (surface.get_parent() === this._lockscreenOverlayGroup)
+        if (overlay.surface.get_parent() === this._lockscreenOverlayGroup)
             throw new Error('This is an important one');
 
-        const origParent = surface.get_parent();
-        surface._origParent = origParent;
+        overlay.activeData.origParent = overlay.surface.get_parent();
+        overlay.activeData.origParentDestroyId = overlay.activeData.origParent.connect('destroy', () => {
+            overlay.surface.destroy();
+        });
 
-        origParent.remove_child(surface);
-        this._lockscreenOverlayGroup.add_child(surface);
+        overlay.activeData.origParent.remove_child(overlay.surface);
+        this._lockscreenOverlayGroup.add_child(overlay.surface);
     }
 
     _prepareLockscreenOverlay() {
         if (this._lockscreenOverlayStack.length === 0)
-            return Promise.reject();
+            return Promise.reject(new Error('No lockscreen overlay available'));
 
         const overlay = this._lockscreenOverlayStack[this._lockscreenOverlayStack.length - 1];
         if (overlay.activeData)
             return Promise.resolve();
 
-        return new Promise((resolve, reject) => {
-            let disallowedId, readyId;
-/*
+        return new Promise((resolve, _reject) => {
+            /*
             disallowedId = overlay.connect('disallowed', () => {
                 overlay.disconnect(readyId);
                 overlay.disconnect(disallowedId);
@@ -404,27 +411,38 @@ export class ScreenShield extends Signals.EventEmitter {
                     overlay.emit_closed();
                 });
 */
-                this._reparentToOverlayGroup(overlay.surface);
-                overlay.activeData = {
-                    connections: [/*reqAuthId, reqCloseId*/],
-                    wasVisible: overlay.surface.visible,
+
+            overlay.activeData = {
+                connections: [/* reqAuthId, reqCloseId*/],
+            };
+            this._reparentToOverlayGroup(overlay);
+
+            /*   const vert = overlay.window.can_maximize_vertically();
+                const horiz = overlay.window.can_maximize_horizontally();
+                if (vert && horiz)
+                    overlay.window.maximize(Meta.MaximizeFlags.BOTH);
+                else if (vert) {
+                    overlay.window.maximize(Meta.MaximizeFlags.VERTICAL);
+                } else if (horiz) {
+                    overlay.window.maximize(Meta.MaximizeFlags.HORIZONTAL);
                 }
-
-                overlay.surface.visible = true;
-
-                // Don't ask me why, but this is the only thing that works to make the window appear focused lol
-                GLib.timeout_add(0, 500, () => {
-                    this._dialog._promptBox.visible = false;
+*/
+            // Don't ask me why, but this is the only thing that works to make the window appear focused lol
+            GLib.timeout_add(0, 400, () => {
+                /*         this._dialog._promptBox.visible = false;
                     this._dialog._promptBox.visible = true;
                     this._dialog._notificationsBox.visible = false;
                     this._dialog._notificationsBox.visible = true;
-                    return GLib.SOURCE_REMOVE;
-                });
+*/
+                overlay.window.get_workspace().activate_with_focus(overlay.window, global.get_current_time());
 
-                resolve();
-//            });
+                return GLib.SOURCE_REMOVE;
+            });
 
-//            overlay.emit_begin_show('left');
+            resolve();
+            //            });
+
+            //            overlay.emit_begin_show('left');
         });
     }
 
@@ -432,9 +450,8 @@ export class ScreenShield extends Signals.EventEmitter {
         if (!overlay.activeData)
             throw new Error('This is an important one');
 
-//        overlay.activeData.connections.forEach(c => overlay.disconnect(c));
-        this._reparentToOriginalParent(overlay.surface);
-        overlay.surface.visible = overlay.activeData.wasVisible;
+        //        overlay.activeData.connections.forEach(c => overlay.disconnect(c));
+        this._reparentToOriginalParent(overlay);
 
         delete overlay.activeData;
     }
@@ -446,22 +463,26 @@ export class ScreenShield extends Signals.EventEmitter {
             const app = this._windowTracker.get_window_app(window.metaWindow);
 
             if (app && app.id === 'org.gnome.Calls.desktop') {
-                const window = app.get_windows()[0];
-                if (!window)
+                const appWindow = app.get_windows()[0];
+                if (!appWindow)
                     return;
 
-                const actor = window.get_compositor_private();
+                const actor = appWindow.get_compositor_private();
                 if (!actor)
                     return;
 
-                if (this._lockscreenOverlayStack.findIndex((o) => o.surface === actor) !== -1)
+                const surfaceContainer = actor.get_first_child();
+                //                const surfaceContainer = actor;
+                if (!surfaceContainer)
+                    return;
+
+                if (this._lockscreenOverlayStack.findIndex(o => o.surface === surfaceContainer) !== -1)
                     return;
 
                 const fakeOverlay = {
-                    surface: actor,
-                }
-
-                log("LOCKSCREEN: putting a calls window on top of unlockDialog");
+                    surface: surfaceContainer,
+                    window: appWindow,
+                };
 
                 this._lockscreenOverlayCreated(fakeOverlay);
             }
@@ -895,10 +916,9 @@ export class ScreenShield extends Signals.EventEmitter {
         const duration = animate ? delta / velocity : 0;
 
         for (const overlay of this._lockscreenOverlayStack) {
-            if (overlay.activeData) {
+            if (overlay.activeData)
                 this._deactivateLockscreenOverlay(overlay);
-//                overlay.emit_authenticated();
-            }
+            //                overlay.emit_authenticated();
         }
 
         const {reducedMotion} = St.Settings.get();
