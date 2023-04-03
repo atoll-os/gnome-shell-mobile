@@ -772,12 +772,12 @@ export class ScreenShield extends Signals.EventEmitter {
                 : {opacity: 255};
 
             if (useMotion)
-                this._lockDialogGroup.translation_y = -global.screen_height;
+                this.actor.translation_y = -global.screen_height;
             else
-                this._lockDialogGroup.opacity = 0;
+                this.actor.opacity = 0;
 
-            this._lockDialogGroup.remove_all_transitions();
-            this._lockDialogGroup.ease({
+            this.actor.remove_all_transitions();
+            this.actor.ease({
                 ...easeParams,
                 duration: Overview.ANIMATION_TIME,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
@@ -786,8 +786,8 @@ export class ScreenShield extends Signals.EventEmitter {
                 },
             });
         } else {
-            this._lockDialogGroup.translation_y = 0;
-            this._lockDialogGroup.opacity = 255;
+            this.actor.translation_y = 0;
+            this.actor.opacity = 255;
             this._lockScreenShown({fadeToBlack, animateFade: false});
         }
 
@@ -799,6 +799,7 @@ export class ScreenShield extends Signals.EventEmitter {
 
     _lockScreenShown(params) {
         this._hidePointerUntilMotion();
+        this.actor.translation_y = 0;
 
         this._lockScreenState = MessageTray.State.SHOWN;
 
@@ -889,7 +890,7 @@ export class ScreenShield extends Signals.EventEmitter {
         // Slide the lock screen out of view at the same speed regardless
         // of how far it has already moved
         const height = global.screen_height;
-        const delta = height + this._lockDialogGroup.translation_y;
+        const delta = height + this.actor.translation_y;
         const velocity = height / SHIELD_SLIDE_UP_TIME;
         const duration = animate ? delta / velocity : 0;
 
@@ -907,8 +908,8 @@ export class ScreenShield extends Signals.EventEmitter {
             ? {translation_y: -height}
             : {opacity: 0};
 
-        this._lockDialogGroup.remove_all_transitions();
-        this._lockDialogGroup.ease({
+        this.actor.remove_all_transitions();
+        this.actor.ease({
             ...easeParams,
             duration,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
