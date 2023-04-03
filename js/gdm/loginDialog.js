@@ -369,8 +369,8 @@ class A11yMenuButton extends St.Button {
 
 export const LoginDialog = GObject.registerClass({
     Signals: {
-        'failed': {},
         'wake-up-screen': {},
+        'show-emergency-calls': {},
     },
 }, class LoginDialog extends St.Widget {
     _init(parentActor) {

@@ -492,6 +492,11 @@ export class ScreenShield extends Signals.EventEmitter {
         }
     }
 
+    _showEmergencyCalls() {
+        if (this._lockscreenOverlayStack.length > 0)
+            this._prepareLockscreenOverlay().catch().then(() => this._showSurfaceOverlayView(true));
+    }
+
     _setActive(active) {
         const prevIsActive = this._isActive;
         this._isActive = active;
@@ -761,6 +766,9 @@ export class ScreenShield extends Signals.EventEmitter {
                 this.deactivate(true);
                 return false;
             }
+
+            this._dialog.connect('show-emergency-calls',
+                this._showEmergencyCalls.bind(this));
 
             this._wakeUpScreenId = this._dialog.connect(
                 'wake-up-screen', this._wakeUpScreen.bind(this));
