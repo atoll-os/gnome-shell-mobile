@@ -7,13 +7,14 @@ import {loadInterfaceXML} from './misc/dbusUtils.js';
 const SensorDaemonIface = loadInterfaceXML('org.gnome.Shell.SensorDaemon');
 
 export const SensorDaemonService = class extends ServiceImplementation {
-    constructor(sensorDaemon, proximityMonitoring) {
+    constructor(sensorDaemon, proximityMonitoring, callsMonitoring) {
         super(SensorDaemonIface, '/org/gnome/Shell/SensorDaemon');
 
         this._autoShutdown = false;
 
         this._sensorDaemon = sensorDaemon;
         this._proximityMonitoring = proximityMonitoring;
+        this._callsMonitoring = callsMonitoring;
     }
 
     async StartProximityMonitoringAsync(params, invocation) {
