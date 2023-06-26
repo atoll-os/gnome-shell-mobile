@@ -19,6 +19,7 @@ import * as SwipeTracker from './swipeTracker.js';
 
 export const KEYBOARD_ANIMATION_TIME = 150;
 const KEYBOARD_REST_TIME = KEYBOARD_ANIMATION_TIME * 2;
+const KEY_LONG_PRESS_TIME = 250;
 
 const A11Y_APPLICATIONS_SCHEMA = 'org.gnome.desktop.a11y.applications';
 const SHOW_KEYBOARD = 'screen-keyboard-enabled';
@@ -140,22 +141,31 @@ class KeyContainer extends St.Widget {
             layout_manager: gridLayout,
             x_expand: true,
             y_expand: true,
+            reactive: true,
         });
         this._gridLayout = gridLayout;
         this._nRows = 0;
         this._currentCol = 0;
+        this._currentRow = 0;
         this._maxCols = 0;
+
+        this._keyContainerGesture = new KeyContainerGesture();
+        this.add_action(this._keyContainerGesture);
     }
 
     appendRow() {
-        this._nRows++;
         this._currentCol = 0;
+        this._currentRow = this._nRows;
+        this._nRows++;
     }
 
     appendKey(key, width = 1, height = 1, leftOffset = 0) {
         const left = this._currentCol + leftOffset;
-        const top = this._nRows;
+        const top = this._currentRow;
         this._gridLayout.attach(key,
+            left * KEY_SIZE, top * KEY_SIZE,
+            width * KEY_SIZE, height * KEY_SIZE);
+        this._keyContainerGesture.addKey(key,
             left * KEY_SIZE, top * KEY_SIZE,
             width * KEY_SIZE, height * KEY_SIZE);
 
@@ -218,23 +228,303 @@ class LanguageSelectionPopup extends NoGrabPopup {
         this.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         item = this.addSettingsAction(_('Keyboard Settings'), 'gnome-keyboard-panel.desktop');
         item.can_focus = false;
+
+        actor.connectObject('notify::mapped', () => {
+            if (!actor.is_mapped())
+                this.close();
+        }, this);
+    }
+
+    open(params) {
+        if (!this._coverActor) {
+            this._coverActor = new Clutter.Actor({reactive: true});
+            this._coverActor.add_constraint(new Clutter.BindConstraint({
+                source: Main.uiGroup,
+                coordinate: Clutter.BindCoordinate.ALL,
+            }));
+
+            const closePopupGesture = new Clutter.LongPressGesture({
+                name: 'OSK language popup close gesture',
+                long_press_duration_ms: 0,
+            });
+            closePopupGesture.connect('notify::state', () => {
+                if (closePopupGesture.state === Clutter.GestureState.RECOGNIZING)
+                    this.close();
+            });
+            this._coverActor.add_action(closePopupGesture);
+
+            Main.layoutManager.keyboardBox.add_child(this._coverActor);
+        }
+
+        return super.open(params);
+    }
+
+    close(params) {
+        if (this._coverActor) {
+            this._coverActor.destroy();
+            delete this._coverActor;
+        }
+        return super.close(params);
+    }
+
+    destroy() {
+        this.sourceActor.disconnectObject(this);
+
+        if (this._coverActor)
+            this._coverActor.destroy();
+        super.destroy();
     }
 }
+
+const KeyContainerGesture = GObject.registerClass({
+    Signals: {
+    },
+}, class KeyContainerGesture extends Clutter.Gesture {
+    _init() {
+        super._init();
+
+        this._rows = [];
+        this._nRows = 0;
+        this._nCols = 0;
+
+        this._pressedKey = null;
+        this._currentPoint = null;
+        this._inLongPressDrag = false;
+        this._keyLongPressTimeout = 0;
+    }
+
+    _findNearestRowOrCol(array, index) {
+        let prevIndex = null;
+        for (let i = Math.floor(index); i >= 0; i--) {
+            if (array[i]) {
+                prevIndex = i;
+                break;
+            }
+        }
+
+        let nextIndex = null;
+        for (let i = Math.ceil(index); i < array.length; i++) {
+            if (array[i]) {
+                nextIndex = i;
+                break;
+            }
+        }
+
+        if (prevIndex !== null) {
+            if (prevIndex + array[prevIndex].size >= index)
+                return array[prevIndex];// direct hit
+
+            if (nextIndex !== null) {
+                const distanceToPrev = index - prevIndex;
+                const distanceToNext = nextIndex - index;
+
+                if (distanceToNext < distanceToPrev)
+                    return array[nextIndex];
+                else
+                    return array[prevIndex];
+            }
+
+            return array[prevIndex];
+        }
+
+        if (nextIndex !== null)
+            return array[nextIndex];
+
+        return null;
+    }
+
+    vfunc_should_handle_sequence(sequenceBeginEvent) {
+        const eventType = sequenceBeginEvent.type();
+
+        return eventType === Clutter.EventType.BUTTON_PRESS ||
+               eventType === Clutter.EventType.TOUCH_BEGIN;
+    }
+
+    _getKeyForCoords(coords) {
+        const rowRatio = coords.y / this.actor.height;
+        const rowIndex = Math.floor(this._nRows * rowRatio);
+        const colRatio = coords.x / this.actor.width;
+        let colIndex = Math.floor(this._nCols * colRatio);
+
+        if (rowIndex < 0 || rowIndex >= this._nRows ||
+            colIndex < 0 || colIndex >= this._nCols)
+            return null;
+
+        // we always expect there to be a row
+        if (!this._rows[rowIndex][colIndex]) {
+            let nextCol = colIndex;
+            let prevCol = colIndex;
+
+            while (!this._rows[rowIndex][nextCol]) {
+                nextCol += 1;
+                if (nextCol === this._nCols) {
+                    nextCol = colIndex;
+                    break;
+                }
+            }
+
+            while (!this._rows[rowIndex][prevCol]) {
+                prevCol -= 1;
+                if (prevCol === -1) {
+                    prevCol = colIndex;
+                    break;
+                }
+            }
+
+            if (nextCol !== colIndex && prevCol !== colIndex) {
+                const distNextColBegin = nextCol - (this._nCols * colRatio);
+                const distPrevColEnd = (this._nCols * colRatio) - (prevCol + 1);
+                colIndex = distNextColBegin < distPrevColEnd ? nextCol : prevCol;
+            } else {
+                colIndex = nextCol !== colIndex ? nextCol : prevCol;
+            }
+        }
+
+        return this._rows[rowIndex][colIndex];
+    }
+
+    vfunc_point_began(point) {
+        const coords = this.get_point_coords(point);
+        const key = this._getKeyForCoords(coords);
+        if (!key) {
+            this.set_state(Clutter.GestureState.CANCELLED);
+            return;
+        }
+
+        // If a key is already pressed down by another finger, release it
+        if (this._pressedKey) {
+            this._pressedKey.release();
+
+            if (this._keyLongPressTimeout) {
+                GLib.source_remove(this._keyLongPressTimeout);
+                this._keyLongPressTimeout = 0;
+            }
+
+            this._pressedKey = null;
+            this._currentPoint = null;
+            this._inLongPressDrag = false;
+        }
+
+        if (this._keyLongPressTimeout)
+            throw new Error('this._keyLongPressTimeout already exists');
+
+        this._keyLongPressTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, KEY_LONG_PRESS_TIME, () => {
+            this._inLongPressDrag = this._pressedKey.longPressBegin();
+            if (this._inLongPressDrag) {
+                this.set_state(Clutter.GestureState.RECOGNIZING);
+
+                const event = this.get_point_event(this._currentPoint);
+                this._pressedKey.longPressMoved(global.stage.get_event_actor(event));
+            }
+
+            this._keyLongPressTimeout = 0;
+            return GLib.SOURCE_REMOVE;
+        });
+
+        this._currentPoint = point;
+        this._pressedKey = key;
+        this._pressedKey.press();
+    }
+
+  //  vfunc_crossing_event(point, type, time, flags, sourceActor, relatedActor) {
+    vfunc_point_moved(point) {
+        if (point !== this._currentPoint)
+            return;
+
+        if (!this._pressedKey)
+            throw new Error('this._pressedKey not set on point moved');
+
+        if (this._inLongPressDrag)
+            return;
+
+        const coords = this.get_point_coords(point);
+        const key = this._getKeyForCoords(coords);
+        if (!key || key !== this._pressedKey)
+            this.set_state(Clutter.GestureState.CANCELLED);
+    }
+
+    vfunc_point_ended(point) {
+        if (point !== this._currentPoint)
+            return;
+
+        if (!this._pressedKey)
+            throw new Error('this._pressedKey not set on point ended');
+
+        this.set_state(Clutter.GestureState.COMPLETED);
+    }
+
+    vfunc_crossing_event(point, type, time, flags, sourceActor, relatedActor) {
+        if (point !== this._currentPoint)
+            return;
+
+        if (type === Clutter.EventType.ENTER && this._inLongPressDrag)
+            this._pressedKey.longPressMoved(sourceActor);
+    }
+
+    vfunc_state_changed(oldState, newState) {
+        if (this._pressedKey && newState === Clutter.GestureState.CANCELLED)
+            this._pressedKey.cancel();
+
+        if (newState === Clutter.GestureState.COMPLETED)
+            this._pressedKey.release();
+
+        if (newState === Clutter.GestureState.COMPLETED ||
+            newState === Clutter.GestureState.CANCELLED) {
+            if (this._keyLongPressTimeout) {
+                GLib.source_remove(this._keyLongPressTimeout);
+                this._keyLongPressTimeout = 0;
+            }
+
+            this._pressedKey = null;
+            this._currentPoint = null;
+            this._inLongPressDrag = false;
+
+            // NB: this means we skip infuencing, because changing state in
+            // state_changed() is detected and then influencing is skipped
+            this.reset_state_machine();
+        }
+    }
+
+    vfunc_should_be_influenced_by(otherGesture, cancel, inhibit) {
+        // doesn't make sense to ever inhibit this one
+        return [cancel, false];
+    }
+
+    addKey(key, colIndex, rowIndex, width, height) {
+        for (let i = rowIndex; i < rowIndex + height; i++) {
+            if (!this._rows[i])
+                this._rows[i] = [];
+
+            for (let j = colIndex; j < colIndex + width; j++)
+                this._rows[i][j] = key;
+        }
+
+        this._nRows = Math.max(this._nRows, rowIndex + height);
+        this._nCols = Math.max(this._nCols, colIndex + width);
+    }
+});
 
 const Key = GObject.registerClass({
     Signals: {
         'long-press': {},
+        'pressed': {},
         'released': {},
+        'cancelled': {},
         'keyval': {param_types: [GObject.TYPE_UINT]},
         'commit': {param_types: [GObject.TYPE_STRING]},
     },
 }, class Key extends St.BoxLayout {
     _init(params, extendedKeys = []) {
-        const {label, iconName, commitString, keyval, hasAction} = {keyval: 0, ...params};
+        const {label, iconName, commitString, keyval, hasAction, useInternalClickGesture} =
+            {keyval: 0, useInternalClickGesture: true, ...params};
+
         super._init({style_class: 'key-container'});
 
-        this._keyval = parseInt(keyval, 16);
         this.keyButton = this._makeKey(commitString, label, iconName);
+        if (useInternalClickGesture)
+            this.keyButton.connect('clicked', () => this.release());
+        else
+            this.keyButton.get_click_gesture().enabled = false;
 
         /* Add the key in a container, so keys can be padded without losing
          * logical proportions between those.
@@ -245,6 +535,67 @@ const Key = GObject.registerClass({
         this._extendedKeys = extendedKeys;
         this._extendedKeyboard = null;
         this._hasAction = hasAction;
+
+        this._commitString = commitString;
+        this._keyval = keyval;
+    }
+
+    press() {
+        this.keyButton.add_style_pseudo_class('active');
+        this.emit('pressed');
+    }
+
+    release() {
+        this.keyButton.remove_style_pseudo_class('active');
+
+        if (this.keyButton.checked) {
+            if (this._currentExtendedKeyButton) {
+                const extendedKey = this._currentExtendedKeyButton.extendedKey;
+
+                this.emit('commit', extendedKey);
+
+                this._currentExtendedKeyButton.remove_style_pseudo_class('active');
+                delete this._currentExtendedKeyButton;
+                this._hideSubkeys();
+            }
+
+            return;
+        }
+
+        if (this._keyval)
+            this.emit('keyval', this._keyval);
+        else if (this._commitString)
+            this.emit('commit', this._commitString);
+        else if (!this._hasAction)
+            console.error('Need keyval, commitString or an action');
+
+        this.emit('released');
+    }
+
+    cancel() {
+        this.keyButton.remove_style_pseudo_class('active');
+        this.emit('cancelled');
+    }
+
+    longPressBegin() {
+        this.emit('long-press');
+
+        if (this._extendedKeys.length > 0) {
+            this._ensureExtendedKeysPopup();
+            this._showSubkeys();
+            return true;
+        }
+
+        return false;
+    }
+
+    longPressMoved(newActor) {
+        this._currentExtendedKeyButton?.remove_style_pseudo_class('active');
+
+        this._currentExtendedKeyButton =
+            this._extendedKeyboard?.contains(newActor) ? newActor : null;
+
+        this._currentExtendedKeyButton?.add_style_pseudo_class('active');
     }
 
     get iconName() {
@@ -256,9 +607,9 @@ const Key = GObject.registerClass({
     }
 
     _onDestroy() {
-        if (this._menu) {
-            this._menu.destroy();
-            this._menu = null;
+        if (this._boxPointer) {
+            this._boxPointer.destroy();
+            this._boxPointer = null;
         }
     }
 
@@ -266,31 +617,62 @@ const Key = GObject.registerClass({
         if (this._extendedKeys.length === 0)
             return;
 
-        if (this._menu)
+        if (this._boxPointer)
             return;
 
-        this._menu = new NoGrabPopup(this.keyButton, St.Side.BOTTOM);
-        this._menu.actor.add_style_class_name('keyboard-subkeys-boxpointer');
-        this._menu.box.orientation = Clutter.Orientation.HORIZONTAL;
-        this._menu.box.style_class = 'key-container';
+        this._boxPointer = new BoxPointer.BoxPointer(St.Side.BOTTOM);
+        this._boxPointer.y_align = Clutter.ActorAlign.START;
+        this._boxPointer.hide();
+        Main.layoutManager.keyboardBox.add_child(this._boxPointer);
+        this._boxPointer.setPosition(this.keyButton, 0.5);
 
-        for (const extendedKey of this._extendedKeys) {
-            const key = this._makeKey(extendedKey);
-            key.extendedKey = extendedKey;
-            this._menu.box.add_child(key);
-            key.set_size(...this.keyButton.allocation.get_size());
-        }
-
+        // Adds style to existing keyboard style to avoid repetition
+        this._boxPointer.add_style_class_name('keyboard-subkeys-boxpointer');
+        this._getExtendedKeys();
         this.keyButton._extendedKeys = this._extendedKeyboard;
-        Main.layoutManager.keyboardBox.add_child(this._menu.actor);
+    }
+
+    _getKeyvalFromString(string) {
+        let unicode = string?.length ? string.charCodeAt(0) : undefined;
+        return Clutter.unicode_to_keysym(unicode);
     }
 
     _showSubkeys() {
-        this._menu.open(BoxPointer.PopupAnimation.FULL);
+        this._boxPointer.open(BoxPointer.PopupAnimation.FULL);
+        this.keyButton.connectObject('notify::mapped', () => {
+            if (!this.keyButton.is_mapped())
+                this._hideSubkeys();
+        }, this);
+
+        this.keyButton.checked = true;
+
+        this._coverActor = new Clutter.Actor({ reactive: true });
+        this._coverActor.add_constraint(new Clutter.BindConstraint({
+            source: Main.uiGroup,
+            coordinate: Clutter.BindCoordinate.ALL,
+        }));
+
+        const hideSubkeysGesture = new Clutter.LongPressGesture({
+            name: 'OSK subkeys hide gesture',
+            long_press_duration_ms: 0,
+        });
+        hideSubkeysGesture.connect('notify::state', () => {
+            if (hideSubkeysGesture.state === Clutter.GestureState.RECOGNIZING)
+                this._hideSubkeys();
+        })
+        this._coverActor.add_action(hideSubkeysGesture);
+
+        Main.layoutManager.keyboardBox.insert_child_below(this._coverActor, this._boxPointer);
     }
 
     _hideSubkeys() {
-        this._menu?.close(BoxPointer.PopupAnimation.FULL);
+        if (this._boxPointer)
+            this._boxPointer.close(BoxPointer.PopupAnimation.FULL);
+        this.keyButton.disconnectObject(this);
+
+        this.keyButton.checked = false;
+
+        this._coverActor.destroy();
     }
 
     _makeKey(commitString, label, icon) {
@@ -309,29 +691,35 @@ const Key = GObject.registerClass({
             button.set_label(commitString);
         }
 
-        const longPressGesture = new Clutter.LongPressGesture();
-        longPressGesture.connect('recognize', () => {
-            this.emit('long-press');
-            if (this._extendedKeys.length > 0) {
-                this._ensureExtendedKeysPopup();
-                this._showSubkeys();
-            }
-        });
-        button.add_action(longPressGesture);
-
-        button.connect('clicked', () => {
-            if (this._keyval && button === this.keyButton)
-                this.emit('keyval', this._keyval);
-            else if (commitString)
-                this.emit('commit', commitString);
-            else if (!this._hasAction)
-                console.error('Need keyval, commitString or an action');
-
-            this.emit('released');
-            this._hideSubkeys();
-        });
-
         return button;
+    }
+
+    _getExtendedKeys() {
+        this._extendedKeyboard = new St.BoxLayout({
+            style_class: 'key-container',
+            orientation: Clutter.Orientation.HORIZONTAL,
+        });
+        for (let i = 0; i < this._extendedKeys.length; ++i) {
+            let extendedKey = this._extendedKeys[i];
+            let key = this._makeKey(extendedKey);
+
+            key.connect('clicked', () => {
+                this.emit('commit', extendedKey);
+                this._hideSubkeys();
+            });
+
+            key.extendedKey = extendedKey;
+            this._extendedKeyboard.add_child(key);
+
+            key.set_size(...this.keyButton.allocation.get_size());
+            this.keyButton.connect('notify::allocation',
+                () => key.set_size(...this.keyButton.allocation.get_size()));
+        }
+        this._boxPointer.bin.add_child(this._extendedKeyboard);
+    }
+
+    get subkeys() {
+        return this._boxPointer;
     }
 
     setLatched(latched) {
@@ -1373,6 +1761,7 @@ export const Keyboard = GObject.registerClass({
                 iconName: key.iconName,
                 keyval: key.keyval,
                 hasAction: !!key.action,
+                useInternalClickGesture: false,
             }, strings);
 
             if (key.action) {
@@ -1398,6 +1787,12 @@ export const Keyboard = GObject.registerClass({
                     }
 
                     this._longPressed = false;
+                });
+
+                button.connect('cancelled', () => {
+                    if (key.action === 'delete') {
+                        this._keyboardController.toggleDelete(false)
+                    }
                 });
             } else if (key.keyval) {
                 button.connect('keyval', (_actor, keyval) => {
