@@ -1694,7 +1694,10 @@ export class LookingGlass extends St.BoxLayout {
     _resize() {
         const primary = Main.layoutManager.primaryMonitor;
         const myWidth = primary.width * 0.7;
-        const availableHeight = primary.height - Main.layoutManager.keyboardBox.height;
+        const keyboardActor = Main.keyboard.keyboardActor;
+        const availableHeight = keyboardActor?.has_allocation()
+            ? primary.height - keyboardActor.get_transformed_extents().size.height
+            : primary.height;
         const myHeight = Math.min(primary.height * 0.7, availableHeight * 0.9);
         this.x = primary.x + (primary.width - myWidth) / 2;
         this._hiddenY = primary.y + Main.layoutManager.panelBox.height - myHeight;
