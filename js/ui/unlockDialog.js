@@ -6,10 +6,12 @@ import Gio from 'gi://Gio';
 import GnomeDesktop from 'gi://GnomeDesktop';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Background from './background.js';
+import {PopupAnimation} from './boxpointer.js';
 import * as Calendar from './calendar.js';
 import * as Layout from './layout.js';
 import * as Main from './main.js';
@@ -376,38 +378,14 @@ class UnlockDialogClock extends St.BoxLayout {
             style_class: 'unlock-dialog-clock-date',
             x_align: Clutter.ActorAlign.CENTER,
         });
-        this._hint = new St.Label({
-            style_class: 'unlock-dialog-clock-hint',
-            x_align: Clutter.ActorAlign.CENTER,
-            opacity: 0,
-        });
 
         this.add_child(this._time);
         this.add_child(this._date);
-        this.add_child(this._hint);
 
         this._wallClock = new GnomeDesktop.WallClock({time_only: true});
         this._wallClock.connect('notify::clock', this._updateClock.bind(this));
 
-        const backend = this.get_context().get_backend();
-        this._seat = backend.get_default_seat();
-        this._seat.connectObject('notify::touch-mode',
-            this._updateHint.bind(this), this);
-
-        this._monitorManager = global.backend.get_monitor_manager();
-        this._monitorManager.connectObject('power-save-mode-changed',
-            () => (this._hint.opacity = 0), this);
-
-        this._idleMonitor = global.backend.get_core_idle_monitor();
-        this._idleWatchId = this._idleMonitor.add_idle_watch(HINT_TIMEOUT * 1000, () => {
-            this._hint.ease({
-                opacity: 255,
-                duration: CROSSFADE_TIME,
-            });
-        });
-
         this._updateClock();
-        this._updateHint();
 
         this.connect('destroy', this._onDestroy.bind(this));
     }
@@ -420,6 +398,42 @@ class UnlockDialogClock extends St.BoxLayout {
            long format */
         const dateFormat = Shell.util_translate_time_string(N_('%A %B %-d'));
         this._date.text = formatDateWithCFormatString(date, dateFormat);
+    }
+
+    _onDestroy() {
+        this._wallClock.run_dispose();
+    }
+});
+
+var UnlockDialogSwipeHint = GObject.registerClass(
+class UnlockDialogSwipeHint extends St.Label {
+    _init() {
+        super._init({
+            style_class: 'unlock-dialog-clock-hint',
+            x_align: Clutter.ActorAlign.CENTER,
+            opacity: 255, // 0,
+        });
+
+        const backend = this.get_context().get_backend();
+        this._seat = backend.get_default_seat();
+        this._seat.connectObject('notify::touch-mode',
+            this._updateHint.bind(this), this);
+
+        //        this._monitorManager = global.backend.get_monitor_manager();
+        //      this._monitorManager.connectObject('power-save-mode-changed',
+        //        () => (this.opacity = 0), this);
+
+        this._idleMonitor = global.backend.get_core_idle_monitor();
+        this._idleWatchId = this._idleMonitor.add_idle_watch(HINT_TIMEOUT * 1000, () => {
+            this.ease({
+                opacity: 255,
+                duration: CROSSFADE_TIME,
+            });
+        });
+
+        this._updateHint();
+
+        this.connect('destroy', this._onDestroy.bind(this));
     }
 
     selectAuthHint(hint) {
@@ -437,12 +451,10 @@ class UnlockDialogClock extends St.BoxLayout {
         else
             text = _('Click or press a key');
 
-        this._hint.text = text;
+        this.text = text;
     }
 
     _onDestroy() {
-        this._wallClock.run_dispose();
-
         this._idleMonitor.remove_watch(this._idleWatchId);
     }
 });
@@ -507,69 +519,26 @@ class UnlockStack extends Shell.Stack {
     }
 }
 
-const UnlockDialogLayout = GObject.registerClass(
-class UnlockDialogLayout extends Clutter.LayoutManager {
-    _init(clock, notifications) {
-        super._init();
+const CameraItem = GObject.registerClass(
+class CameraItem extends St.Button {
+    _init() {
+        super._init({
+            style_class: 'icon-button',
+            can_focus: true,
+            icon_name: 'screenshooter-symbolic',
+            visible: !Main.sessionMode.isGreeter,
+            accessible_name: _('Take Screenshot'),
+        });
 
-        this._clock = clock;
-        this._notifications = notifications;
-    }
-
-    vfunc_get_preferred_width(container, forHeight) {
-        return this._clock.get_preferred_width(forHeight);
-    }
-
-    vfunc_get_preferred_height(container, forWidth) {
-        return this._clock.get_preferred_height(forWidth);
-    }
-
-    vfunc_allocate(container, box) {
-        const [availWidth, availHeight] = box.get_size();
-
-        const tenthOfHeight = availHeight / 10.0;
-        const thirdOfHeight = availHeight / 3.0;
-
-        let [, , clockWidth, clockHeight] =
-            this._clock.get_preferred_size();
-
-      //  if (this._clock.needs_expand(Clutter.Orientation.HORIZONTAL))
-        //    clockWidth = availWidth;
-    //    if (this._clock.needs_expand(Clutter.Orientation.VERTICAL))
-      //      clockHeight = availHeight;
-
-        const [, , notificationsWidth, notificationsHeight] =
-            this._notifications.get_preferred_size();
-
-        const columnX1 = 0;
-        const actorBox = new Clutter.ActorBox();
-
-        // Neither authentication content nor notifications affect the top anchor.
-        const stackY = Math.max(0,
-            Math.floor(centerY - this._stack.getYAlignmentOffset(columnWidth)));
-
-        // Notifications
-        const maxNotificationsHeight = Math.min(
-            notificationsHeight,
-            availHeight - clockHeight);
-
-        actorBox.x1 = columnX1;
-        actorBox.y1 = availHeight - maxNotificationsHeight;
-        actorBox.x2 = columnX1 + availWidth;
-        actorBox.y2 = actorBox.y1 + maxNotificationsHeight;
-        this._notifications.allocate(actorBox);
-
-        // Authentication Box
-        const clockY = Math.min(
-            tenthOfHeight,
-            availHeight - clockHeight - maxNotificationsHeight);
-
-        actorBox.x1 = columnX1;
-        actorBox.y1 = clockY;
-        actorBox.x2 = columnX1 + availWidth;
-        actorBox.y2 = clockY + clockHeight;
-
-        this._clock.allocate(actorBox);
+        this.connect('clicked', () => {
+            const topMenu = Main.panel.statusArea.quickSettings.menu;
+            const laters = global.compositor.get_laters();
+            laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+                Main.screenshotUI.open().catch(logError);
+                return GLib.SOURCE_REMOVE;
+            });
+            topMenu.close(PopupAnimation.NONE);
+        });
     }
 });
 
@@ -676,25 +645,34 @@ export const UnlockDialog = GObject.registerClass({
   //      this._notificationsBox = new NotificationsBox();
 //        this._notificationsBox.connect('wake-up-screen', () => this.emit('wake-up-screen'));
 
-        this._notificationsBox = new Calendar.CalendarMessageList();
 
-        this._clockNotificationsBox = new St.Widget({
+
+        this._clockNotificationsBox = new St.BoxLayout({
             style_class: 'clock-notifications-box',
+            orientation: Clutter.Orientation.VERTICAL,
         });
+        this._clockNotificationsBox.set_pivot_point(0.5, 0.5);
+
         this._clock = new Clock();
         this._clock.x_expand = true;
-        this._clockNotificationsBox.set_pivot_point(0.5, 0.5);
+
+        this._notificationsBox = new Calendar.CalendarMessageList();
+
+        this._swipeUpHint = new UnlockDialogSwipeHint();
+
+        this._buttonRow = new St.BoxLayout();
+        const cameraButton = new CameraItem();
+        this._buttonRow.add_child(cameraButton);
+
         this._clockNotificationsBox.add_child(this._clock);
         this._clockNotificationsBox.add_child(this._notificationsBox);
+        this._clockNotificationsBox.add_child(this._swipeUpHint);
+        this._clockNotificationsBox.add_child(this._buttonRow);
 
         this._stack = new UnlockStack(this._promptBox, this._clockNotificationsBox);
         this._stack.x_expand = true;
         this._stack.y_expand = true;
         this._showClock();
-
-        this._clockNotificationsBox.layout_manager = new UnlockDialogLayout(
-            this._clock,
-            this._notificationsBox);
 
         this.allowCancel = false;
 
@@ -817,7 +795,7 @@ export const UnlockDialog = GObject.registerClass({
 
         this._selectedAuthMechanism = authMechanism;
 
-        this._clock.selectAuthHint(authMechanism?.hint);
+        this._swipeUpHint.selectAuthHint(authMechanism?.hint);
     }
 
     _createBackground(monitorIndex) {
