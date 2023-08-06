@@ -645,10 +645,14 @@ export const UnlockDialog = GObject.registerClass({
     }
 
     _fail() {
+        this._pinEntryIndicator.setIsLoading(false);
+
         this._showClock();
     }
 
     _onReset(authPrompt, resetType) {
+        this._pinEntryIndicator.setIsLoading(false);
+
         let userName;
         if (resetType !== AuthPrompt.ResetType.DONT_PROVIDE_USERNAME) {
             this._authPrompt.setUser(this._user);
