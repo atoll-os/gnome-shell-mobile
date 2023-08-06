@@ -1,5 +1,4 @@
 import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
 import Mtk from 'gi://Mtk';
 
@@ -25,7 +24,6 @@ const DECELERATION_PARABOLA_MULTIPLIER = 0.35;
 // Derivative of easeOutCubic at t=0
 const DURATION_MULTIPLIER = 3;
 const ANIMATION_BASE_VELOCITY = 0.002;
-const EPSILON = 0.005;
 
 const GESTURE_FINGER_COUNT = 3;
 
@@ -93,6 +91,7 @@ export const SwipeTracker = GObject.registerClass({
         params = Params.parse(params, {
             allowDrag: true,
             allowScroll: true,
+            pickupOnPress: true,
             phase: Clutter.EventPhase.BUBBLE,
             name: 'SwipeTracker',
         });
@@ -133,6 +132,7 @@ export const SwipeTracker = GObject.registerClass({
         actor.add_action_full(params.name, params.phase, this._panGesture);
 
         this._scrollEnabled = params.allowScroll;
+        this._pickupOnPress = params.pickupOnPress;
     }
 
     /**
@@ -140,10 +140,10 @@ export const SwipeTracker = GObject.registerClass({
      * This function can be used to combine swipe gesture and mouse
      * scrolling.
      *
-     * @param {Clutter.Event} scrollEvent an event to check
+     * @param {Clutter.Event} _event an event to check
      * @returns {boolean} whether the event can be handled by the tracker
      */
-    canHandleScrollEvent(event) {
+    canHandleScrollEvent(_event) {
         // FIXME: we assume ClutterPanGesture can handle touchpad scroll and discrete scroll
         // everywhere here, but there's no scroll event handling in ClutterPanGesture yet
         return false;
@@ -233,8 +233,10 @@ export const SwipeTracker = GObject.registerClass({
             lastEventType === Clutter.EventType.SCROLL;
 
         const vertical = this.orientation === Clutter.Orientation.VERTICAL;
+        const touchpadDistance = vertical
+            ? TOUCHPAD_BASE_HEIGHT : TOUCHPAD_BASE_WIDTH;
         const distance = isTouchpad
-            ? vertical ? TOUCHPAD_BASE_HEIGHT : TOUCHPAD_BASE_WIDTH
+            ? touchpadDistance
             : this._distance;
 
         this._progress += delta / distance;
@@ -287,8 +289,10 @@ export const SwipeTracker = GObject.registerClass({
 
     _getAnimateOutParams(velocity, isTouchpad) {
         const vertical = this.orientation === Clutter.Orientation.VERTICAL;
+        const touchpadDistance = vertical
+            ? TOUCHPAD_BASE_HEIGHT : TOUCHPAD_BASE_WIDTH;
         const distance = isTouchpad
-            ? vertical ? TOUCHPAD_BASE_HEIGHT : TOUCHPAD_BASE_WIDTH
+            ? touchpadDistance
             : this._distance;
 
         const endProgress = this._getEndProgress(velocity, distance, isTouchpad);
@@ -298,8 +302,7 @@ export const SwipeTracker = GObject.registerClass({
         if ((endProgress - this._progress) * velocity <= 0)
             velocity = ANIMATION_BASE_VELOCITY;
 
-        const nPoints = Math.max(1, Math.ceil(Math.abs(this._progress - endProgress)));
-        const maxDuration = MAX_ANIMATION_DURATION * Math.log2(1 + nPoints);
+        const maxDuration = MAX_ANIMATION_DURATION;
 
         let duration = Math.abs((this._progress - endProgress) / velocity * DURATION_MULTIPLIER);
         if (duration > 0)
@@ -339,13 +342,15 @@ export const SwipeTracker = GObject.registerClass({
                 const finalDuration = ourDuration > otherDuration ? ourDuration : otherDuration;
 
                 if (this._panGesture.get_pickup_on_press())
-                    throw new Error("SwipeTracker in 2d gesture already has pickup_on_press");
+                    throw new Error('SwipeTracker in 2d gesture already has pickup_on_press');
 
                 if (otherTracker._panGesture.get_pickup_on_press())
-                    throw new Error("otherTracker in 2d gesture already has pickup_on_press");
+                    throw new Error('otherTracker in 2d gesture already has pickup_on_press');
 
-                this._panGesture.set_pickup_on_press(true);
-                otherTracker._panGesture.set_pickup_on_press(true);
+                if (this._pickupOnPress) {
+                    this._panGesture.set_pickup_on_press(true);
+                    otherTracker._panGesture.set_pickup_on_press(true);
+                }
 
                 otherTracker.emit('end', finalDuration, otherEndProgress, this._endAnimationDoneCb.bind(otherTracker));
                 this.emit('end', finalDuration, ourEndProgress, this._endAnimationDoneCb.bind(this));
@@ -360,9 +365,10 @@ export const SwipeTracker = GObject.registerClass({
         const [duration, endProgress] = this._getAnimateOutParams(velocity, isTouchpad);
 
         if (this._panGesture.get_pickup_on_press())
-            throw new Error("SwipeTracker already has pickup_on_press");
+            throw new Error('SwipeTracker already has pickup_on_press');
 
-        this._panGesture.set_pickup_on_press(true);
+        if (this._pickupOnPress)
+            this._panGesture.set_pickup_on_press(true);
 
         this.emit('end', duration, endProgress, this._endAnimationDoneCb.bind(this));
     }
