@@ -503,19 +503,30 @@ export const UnlockDialog = GObject.registerClass({
             });
 
             this._pinUnlockKeyboard.connect('char', (k, char) => {
+                if (this._authPrompt._spinner._isPlaying)
+                    return;
+
                 this._authPrompt.addCharacter(char);
 
                 pinEntryIndicator.setActiveDigits(this._authPrompt._entry.clutter_text.buffer.get_length());
 
-                if (this._authPrompt._entry.clutter_text.buffer.get_length() === 6)
+                if (this._authPrompt._entry.clutter_text.buffer.get_length() === 6) {
+                    pinEntryIndicator.setIsLoading(true);
                     this._authPrompt._entry.clutter_text.activate();
+                }
             });
             this._pinUnlockKeyboard.connect('delete-last', () => {
+                 if (this._authPrompt._spinner._isPlaying)
+                    return;
+
                 this._authPrompt.deleteLastCharacter();
 
                 pinEntryIndicator.setActiveDigits(this._authPrompt._entry.clutter_text.buffer.get_length());
             });
             this._pinUnlockKeyboard.connect('delete-all', () => {
+                if (this._authPrompt._spinner._isPlaying)
+                    return;
+
                 this._authPrompt.clear();
                 pinEntryIndicator.setActiveDigits(0);
             });
@@ -527,19 +538,17 @@ export const UnlockDialog = GObject.registerClass({
                 if (pinEntryIndicator.visible) {
                     this._authPrompt.mayShowEntry = true;
                     pinEntryIndicator.hide();
-            this._promptBox.insert_child_at_index(this._authPrompt, 0);
                   //  this._authPrompt.show();
                 } else {
                     this._authPrompt.mayShowEntry = false;
                     pinEntryIndicator.show();
-            this._promptBox.remove_child(this._authPrompt);
                    // this._authPrompt.hide();
                 }
             });
 
             this._promptBox.insert_child_at_index(pinEntryIndicator, 0);
-
-            this._promptBox.insert_child_at_index(this._pinUnlockKeyboard, 1);
+            this._promptBox.insert_child_at_index(this._authPrompt, 1);
+            this._promptBox.insert_child_at_index(this._pinUnlockKeyboard, 2);
 
             this._emergencyButton = new St.Button({
                 style_class: 'emergency-call-button',
