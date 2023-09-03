@@ -396,6 +396,8 @@ export class Overview extends Signals.EventEmitter {
 
         this._coverPane.set_position(0, 0);
         this._coverPane.set_size(global.screen_width, global.screen_height);
+        Main.layoutManager.overviewGroup.set_child_above_sibling(
+            this._coverPane, null);
     }
 
     _onRestacked() {
@@ -449,6 +451,8 @@ export class Overview extends Signals.EventEmitter {
             this._visibleTarget = false;
             this._changeShownState(OverviewShownState.HIDING);
             Main.panel.style = `transition-duration: ${duration}ms;`;
+            this._coverPane.show();
+
             onComplete = () => this._hideDone();
         } else {
             onComplete = () => this._showDone();
@@ -488,6 +492,7 @@ export class Overview extends Signals.EventEmitter {
             this._shown = false;
             this._changeShownState(OverviewShownState.HIDING);
             Main.panel.style = `transition-duration: ${duration}ms;`;
+            this._coverPane.show();
 
             onComplete = () => {
                 this._hideDone();
@@ -500,19 +505,19 @@ export class Overview extends Signals.EventEmitter {
     }
 
     cancelSwitchWorkspace() {
-        this._overview.controls.cancelSwitchToActiveWorkspace()
+        this._overview.controls.cancelSwitchToActiveWorkspace();
     }
 
     switchToActiveWorkspace(animate, onStopped, onTopWindow = null) {
         if (this._animationInProgress) {
             onStopped(true);
-//            this._overview.controls.switchToActiveWorkspace(false, onStopped);
+            //            this._overview.controls.switchToActiveWorkspace(false, onStopped);
             return;
         }
 
         let clone = null;
         if (onTopWindow) {
-            onTopWindow._hideFromOverview = true;;
+            onTopWindow._hideFromOverview = true; ;
 
             clone = new WindowPreview.WindowPreview(onTopWindow, null, null);
             clone.overlay_enabled = false;
@@ -522,7 +527,7 @@ export class Overview extends Signals.EventEmitter {
             Main.uiGroup.add_child(clone);
         }
 
-        let stoppedCb = (finished) => {
+        let stoppedCb = finished => {
             if (onTopWindow) {
                 clone.destroy();
                 delete onTopWindow._hideFromOverview;
@@ -541,6 +546,8 @@ export class Overview extends Signals.EventEmitter {
             if (!this._syncGrab())
                 return;
 
+            this._coverPane.show();
+
             stoppedCb = finished => {
                 if (onTopWindow) {
                     clone.destroy();
@@ -548,11 +555,11 @@ export class Overview extends Signals.EventEmitter {
                 }
 
                 this._shown = false;
-                Main.panel.style = `transition-duration: 0ms;`;
+                Main.panel.style = 'transition-duration: 0ms;';
                 this._hideDone();
 
                 onStopped(finished);
-            }
+            };
         }
 
         this._overview.controls.switchToActiveWorkspace(true, stoppedCb);
@@ -674,8 +681,6 @@ export class Overview extends Signals.EventEmitter {
         this._visibleTarget = true;
         this._activationTime = GLib.get_monotonic_time() / GLib.USEC_PER_SEC;
 
-        Main.layoutManager.overviewGroup.set_child_above_sibling(
-            this._coverPane, null);
         this._coverPane.show();
 
         this._overview.prepareToEnterOverview();
@@ -734,8 +739,6 @@ export class Overview extends Signals.EventEmitter {
         this._animationInProgress = true;
         this._visibleTarget = false;
 
-        Main.layoutManager.overviewGroup.set_child_above_sibling(
-            this._coverPane, null);
         this._coverPane.show();
 
         this._overview.prepareToLeaveOverview();
