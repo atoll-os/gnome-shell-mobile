@@ -794,10 +794,10 @@ var BaseAppView = GObject.registerClass({
     }
 
     _createPlaceholder(source) {
-            const appSys = Shell.AppSystem.get_default();
-            const app = appSys.lookup_app(source.id);
+        const appSys = Shell.AppSystem.get_default();
+        const app = appSys.lookup_app(source.id);
 
-            const isDraggable =
+        const isDraggable =
             global.settings.is_writable('favorite-apps') ||
             global.settings.is_writable('app-picker-layout');
 
@@ -983,6 +983,21 @@ var BaseAppView = GObject.registerClass({
             // its our icon, create a placeholder object but don't actually
 
             this._placeholders.set(source, source);
+
+            const appSys = Shell.AppSystem.get_default();
+            const app = appSys.lookup_app(source.id);
+
+            const isDraggable =
+            global.settings.is_writable('favorite-apps') ||
+            global.settings.is_writable('app-picker-layout');
+
+            const special = new AppIcon(app, {isDraggable});
+            this._spezial = special;
+            this._addItem(special, this._grid.nPages, -1);
+
+            special.reactive = false;
+            special.opacity = 0;
+
             source.reactive = false;
             source.opacity = 0;
         } else {
@@ -1014,7 +1029,7 @@ var BaseAppView = GObject.registerClass({
             source: placeholder,
         };
 
-        const [success, x, y] =
+        const [success] =
             this._grid.transform_stage_point(dragEvent.x, dragEvent.y);
 
         if (!success)
@@ -1084,7 +1099,10 @@ var BaseAppView = GObject.registerClass({
             DND.removeDragMonitor(this._dragMonitor);
             this._dragMonitor = null;
         }
-
+        if (this._spezial) {
+            this._removeItem(this._spezial);
+            delete this._spezial;
+        }
         this._resetDragPageSwitch();
 
         this._appGridLayout.hidePageIndicators();
