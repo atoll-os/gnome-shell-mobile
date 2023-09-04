@@ -733,13 +733,6 @@ class NMModemDeviceItem extends NMDeviceItem {
         return this._device.current_capabilities & supportedCaps;
     }
 
-    _autoConnect() {
-        if (this.wwanPanelSupported)
-            launchSettingsPanel('wwan', 'show-device', this._device.udi);
-        else
-            launchSettingsPanel('network', 'connect-3g', this._device.get_path());
-    }
-
     _sessionUpdated() {
         this._autoConnectItem.sensitive = Main.sessionMode.hasWindows;
     }
