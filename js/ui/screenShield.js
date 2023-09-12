@@ -332,11 +332,6 @@ export class ScreenShield extends Signals.EventEmitter {
         this._ensureUnlockDialog(true);
     }
 
-    _hideLockScreenComplete() {
-        this._lockScreenState = MessageTray.State.HIDDEN;
-        this._lockScreenGroup.hide();
-    }
-
     _showPointer() {
         if (this._cursorVisibleInhibited) {
             const seat = global.stage.context.get_backend().get_default_seat();
@@ -360,40 +355,6 @@ export class ScreenShield extends Signals.EventEmitter {
     _hidePointerUntilMotion() {
         this._motionListener.enabled = true;
         this._hidePointer();
-    }
-
-    _hideLockScreen(animate) {
-        if (this._lockScreenState === MessageTray.State.HIDDEN)
-            return;
-
-        this._lockScreenState = MessageTray.State.HIDING;
-
-        this._lockDialogGroup.remove_all_transitions();
-
-        // Animate the lock screen out of screen
-        // if velocity is not specified (i.e. we come here from pressing ESC),
-        // use the same speed regardless of original position
-        // if velocity is specified, it's in pixels per milliseconds
-        const height = global.stage.height;
-        const delta = height + this._lockDialogGroup.translation_y;
-        const velocity = height / SHIELD_SLIDE_UP_TIME;
-        const duration = animate ? delta / velocity : 0;
-
-        const {reducedMotion} = St.Settings.get();
-        const useMotion = reducedMotion !== St.ReducedMotion.REDUCE;
-
-        const easeParams = useMotion
-            ? {translation_y: -height}
-            : {opacity: 0};
-
-        this._lockDialogGroup.ease({
-            ...easeParams,
-            duration,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => this._hideLockScreenComplete(),
-        });
-
-        this._showPointer();
     }
 
     _ensureUnlockDialog(allowCancel) {
@@ -541,49 +502,64 @@ export class ScreenShield extends Signals.EventEmitter {
     }
 
     _continueDeactivate(animate) {
-        this._hideLockScreen(animate);
+        this._lockScreenState = MessageTray.State.HIDING;
+
+        this._showPointer();
 
         if (Main.sessionMode.currentMode === 'unlock-dialog')
             Main.sessionMode.popMode('unlock-dialog');
 
         this.emit('wake-up-screen');
 
-        if (this._isGreeter) {
-            // We don't want to "deactivate" any more than
-            // this. In particular, we don't want to drop
-            // the modal, hide ourselves or destroy the dialog
-            // But we do want to set isActive to false, so that
-            // gnome-session will reset the idle counter, and
-            // gnome-settings-daemon will stop blanking the screen
+        if (!this._isGreeter) {
+            if (this._dialog)
+                this._dialog.popModal();
 
-            this._activationTime = 0;
-            this._setActive(false);
-            return;
+            if (this._grab) {
+                Main.popModal(this._grab);
+                this._grab = null;
+            }
+
+            this._longLightbox.lightOff();
+            this._shortLightbox.lightOff();
         }
 
-        if (this._dialog)
-            this._dialog.popModal();
-
-        if (this._grab) {
-            Main.popModal(this._grab);
-            this._grab = null;
-        }
-
-        this._longLightbox.lightOff();
-        this._shortLightbox.lightOff();
+        // Slide the lock screen out of view at the same speed regardless
+        // of how far it has already moved
+        const height = global.screen_height;
+        const delta = height + this._lockDialogGroup.translation_y;
+        const velocity = height / SHIELD_SLIDE_UP_TIME;
+        const duration = animate ? delta / velocity : 0;
 
         const {reducedMotion} = St.Settings.get();
         const useMotion = reducedMotion !== St.ReducedMotion.REDUCE;
 
         const easeParams = useMotion
-            ? {translation_y: -global.screen_height}
+            ? {translation_y: -height}
             : {opacity: 0};
 
+        this._lockDialogGroup.remove_all_transitions();
         this._lockDialogGroup.ease({
             ...easeParams,
-            duration: Overview.ANIMATION_TIME,
+            duration,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => this._completeDeactivate(),
+            onComplete: () => {
+                this._lockScreenState = MessageTray.State.HIDDEN;
+                this._lockScreenGroup.hide();
+
+                if (this._isGreeter) {
+                    // We don't want to "deactivate" any more than
+                    // this. In particular, we don't want to drop
+                    // the modal, hide ourselves or destroy the dialog
+                    // But we do want to set isActive to false, so that
+                    // gnome-session will reset the idle counter, and
+                    // gnome-settings-daemon will stop blanking the screen
+                    this._activationTime = 0;
+                    this._setActive(false);
+                } else {
+                    this._completeDeactivate();
+                }
+            },
         });
     }
 
