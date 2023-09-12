@@ -335,11 +335,6 @@ export class ScreenShield extends Signals.EventEmitter {
     _hideLockScreenComplete() {
         this._lockScreenState = MessageTray.State.HIDDEN;
         this._lockScreenGroup.hide();
-
-        if (this._dialog) {
-            this._dialog.grab_key_focus();
-            this._dialog.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
-        }
     }
 
     _showPointer() {
