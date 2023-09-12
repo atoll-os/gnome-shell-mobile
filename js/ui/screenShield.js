@@ -34,10 +34,10 @@ const LOCKED_STATE_STR = 'screenShield.locked';
 // - STANDARD_FADE_TIME is used when the session goes idle
 // - MANUAL_FADE_TIME is used for lowering the shield when asked by the user,
 //   or when cancelling the dialog
-// - CURTAIN_SLIDE_TIME is used when raising the shield before unlocking
+// - SHIELD_SLIDE_UP_TIME is used when raising the shield before unlocking
 const STANDARD_FADE_TIME = 10000;
 const MANUAL_FADE_TIME = 300;
-const CURTAIN_SLIDE_TIME = 300;
+const SHIELD_SLIDE_UP_TIME = 300;
 
 /**
  * If you are setting org.gnome.desktop.session.idle-delay directly in dconf,
@@ -381,7 +381,7 @@ export class ScreenShield extends Signals.EventEmitter {
         // if velocity is specified, it's in pixels per milliseconds
         const height = global.stage.height;
         const delta = height + this._lockDialogGroup.translation_y;
-        const velocity = height / CURTAIN_SLIDE_TIME;
+        const velocity = height / SHIELD_SLIDE_UP_TIME;
         const duration = animate ? delta / velocity : 0;
 
         const {reducedMotion} = St.Settings.get();
