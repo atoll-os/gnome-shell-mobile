@@ -37,7 +37,7 @@ $app_icon_size: 96px;
 
 // app folders
 .app-folder {
-  @include tile_button($bg:$system_base_color, $raised: true);
+  @include tile_button($bg:$system_base_color);
 }
 
 // Running app indicator (also shown in dash)
