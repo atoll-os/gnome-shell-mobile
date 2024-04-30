@@ -58,6 +58,8 @@ $app_icon_size: 96px;
 }
 
 .app-folder-dialog-container {
+  margin: $base_margin*6;
+
   // pad the top with panel height so the folder doesn't overlap the panel on smaller resolutions
   padding-top: $panel_height;
 }
@@ -65,12 +67,7 @@ $app_icon_size: 96px;
 // Expanded app folder dialog
 .app-folder-dialog {
 
-  &.mobile {
-    width: 360px;
-    height: 430px;
-  }
-
-  border-radius: $modal_radius * 4;
+  border-radius: $modal_radius * 3;
   background-color: $system_overlay_bg_color;
   color: $system_fg_color;
 
@@ -83,12 +80,14 @@ $app_icon_size: 96px;
   }
 
   & .folder-name-container {
-    padding: 12px 42px;
+    padding: 12px 22px;
     padding-bottom: 0;
+    spacing: 6px;
 
     & .folder-name-label,
     & .folder-name-entry {
       @extend %title_1;
+      @include fontsize(16pt);
     }
 
     & .folder-name-entry {
@@ -115,6 +114,11 @@ $app_icon_size: 96px;
   & .overview-tile {
     @include tile_button($bg:$system_overlay_bg_color);
   }
+}
+
+#uiGroup.xsmall .app-folder-dialog {
+  width: 360px;
+  height: 430px;
 }
 
 // Rename popup for app folders
