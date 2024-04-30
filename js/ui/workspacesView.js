@@ -18,9 +18,6 @@ import {ThumbnailsBox} from './workspaceThumbnail.js';
 
 const MUTTER_SCHEMA = 'org.gnome.mutter';
 
-const WORKSPACE_MIN_SPACING = 24;
-const WORKSPACE_MAX_SPACING = 80;
-
 const WORKSPACE_INACTIVE_SCALE = 0.94;
 
 const SECONDARY_WORKSPACE_SCALE = 0.80;
@@ -89,7 +86,7 @@ export const FitMode = {
 
 export const WorkspacesView = GObject.registerClass({
     Signals: {
-        'workspace-size-changed':  { param_types: [GObject.TYPE_DOUBLE] },
+        'workspace-size-changed':  {param_types: [GObject.TYPE_DOUBLE]},
     },
 }, class WorkspacesView extends WorkspacesViewBase {
     _init(monitorIndex, controls, scrollAdjustment, fitModeAdjustment, overviewAdjustment) {
@@ -202,23 +199,7 @@ export const WorkspacesView = GObject.registerClass({
         return fitSingleBox;
     }
 
-    _getSpacing(box, fitMode, vertical) {
-        const [width, height] = box.get_size();
-        const [workspace] = this._workspaces;
-
-        let availableSpace;
-        let workspaceSize;
-        if (vertical) {
-            [, workspaceSize] = workspace.get_preferred_height(width);
-            availableSpace = (height - workspaceSize) / 2;
-        } else {
-            [, workspaceSize] = workspace.get_preferred_width(height);
-            availableSpace = (width - workspaceSize) / 2;
-        }
-
-        const spacing = (availableSpace - workspaceSize * 0.4) * (1 - fitMode);
-        const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
-
+    _getSpacing(_box, _fitMode, _vertical) {
         return 12;
     }
 
@@ -265,7 +246,7 @@ export const WorkspacesView = GObject.registerClass({
         });
     }
 
-    _getFitModeForState(state) {
+    _getFitModeForState(_state) {
         return FitMode.SINGLE;
     }
 
@@ -812,6 +793,14 @@ export class WorkspacesDisplay extends St.Widget {
         this._settings = new Gio.Settings({schema_id: MUTTER_SCHEMA});
 
         this._gestureActive = false; // touch(pad) gestures
+
+        this._updateWorkspacesViews();
+        Main.layoutManager.connectObject('monitors-changed',
+            () => this._updateWorkspacesViews(), this);
+
+        Main.overview.connectObject(
+            'windows-restacked', this._onRestacked.bind(this),
+            'scroll-event', this._onScrollEvent.bind(this), this);
     }
 
     _workspacesReordered() {
@@ -897,7 +886,7 @@ export class WorkspacesDisplay extends St.Widget {
         this._scrollAdjustment.ease(endProgress, {
             mode: Clutter.AnimationMode.EASE_OUT_EXPO,
             duration,
-            onStopped: (finished) => {
+            onStopped: finished => {
                 /* Activating the workspace needs to happen before calling
                  * stoppedCb so that the workspace-changed handling in overview
                  * still sees animationInProgress = true.
@@ -938,30 +927,9 @@ export class WorkspacesDisplay extends St.Widget {
             primaryWorkspace.visible = visible;
     }
 
-    vfunc_show() {
-        this._updateWorkspacesViews();
-
-        Main.overview.connectObject(
-            'windows-restacked', this._onRestacked.bind(this),
-            'scroll-event', this._onScrollEvent.bind(this), this);
-
-        super.vfunc_show();
-    }
-
     prepareToLeaveOverview() {
         for (let i = 0; i < this._workspacesViews.length; i++)
             this._workspacesViews[i].prepareToLeaveOverview();
-    }
-
-    vfunc_hide() {
-        Main.overview.disconnectObject(this);
-        global.stage.disconnectObject(this);
-
-        for (let i = 0; i < this._workspacesViews.length; i++)
-            this._workspacesViews[i].destroy();
-        this._workspacesViews = [];
-
-        super.vfunc_hide();
     }
 
     _updateWorkspacesViews() {
