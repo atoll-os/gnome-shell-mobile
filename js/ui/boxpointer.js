@@ -43,10 +43,10 @@ export const BoxPointer = GObject.registerClass({
         this._arrowActor = null;
         this.bin = new St.Bin(binProperties);
         this.add_child(this.bin);
-        this._border = new St.DrawingArea();
-        this._border.connect('repaint', this._drawBorder.bind(this));
-        this.add_child(this._border);
-        this.set_child_above_sibling(this.bin, this._border);
+        // this._border = new St.DrawingArea();
+        //    this._border.connect('repaint', this._drawBorder.bind(this));
+        // this.add_child(this._border);
+        // this.set_child_above_sibling(this.bin, this._border);
         this._sourceAlignment = 0.5;
 
         this.connect('notify::mapped', () => {
@@ -255,7 +255,7 @@ export const BoxPointer = GObject.registerClass({
         childBox.y1 = 0;
         childBox.x2 = availWidth;
         childBox.y2 = availHeight;
-        this._border.allocate(childBox);
+        //  this._border.allocate(childBox);
 
         childBox.x1 = borderWidth;
         childBox.y1 = borderWidth;
@@ -621,20 +621,18 @@ export const BoxPointer = GObject.registerClass({
     // the Y axis for St.Side.LEFT, St.Side.RIGHT from the top and X axis from
     // the left for St.Side.TOP and St.Side.BOTTOM.
     setArrowOrigin(origin) {
-        if (this._arrowOrigin !== origin) {
+        if (this._arrowOrigin !== origin)
             this._arrowOrigin = origin;
-            this._border.queue_repaint();
-        }
+        //      this._border.queue_repaint();
     }
 
     // @actor: an actor relative to which the arrow is positioned.
     // Differently from setPosition, this will not move the boxpointer itself,
     // on the arrow
     setArrowActor(actor) {
-        if (this._arrowActor !== actor) {
+        if (this._arrowActor !== actor)
             this._arrowActor = actor;
-            this._border.queue_repaint();
-        }
+        //       this._border.queue_repaint();
     }
 
     _calculateArrowSide(arrowSide) {
@@ -709,7 +707,5 @@ export const BoxPointer = GObject.registerClass({
             delete this._fullscreenContraint;
             this._isFullscreen = false;
         }
-
-        this.queue_relayout();
     }
 });
