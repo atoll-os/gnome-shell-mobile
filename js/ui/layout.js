@@ -27,6 +27,12 @@ const HOT_CORNER_PRESSURE_TIMEOUT = 1000; // ms
 const SCREEN_TRANSITION_DELAY = 250; // ms
 const SCREEN_TRANSITION_DURATION = 500; // ms
 
+// Thresholds for the monitor size style classes, applied to the smaller
+// dimension of the primary monitor in logical pixels
+const MONITOR_SIZE_XSMALL_MAX = 600;
+const MONITOR_SIZE_SMALL_MAX = 900;
+const MONITOR_SIZE_MEDIUM_MAX = 1200;
+
 export const MonitorConstraint = GObject.registerClass({
     Properties: {
         'primary': GObject.ParamSpec.boolean(
@@ -219,6 +225,9 @@ export const LayoutManager = GObject.registerClass({
         this.uiGroup.set_no_layout(true);
 
         global.stage.add_child(this.uiGroup);
+
+        St.ThemeContext.get_for_stage(global.stage).connectObject(
+            'notify::scale-factor', () => this._updateMonitorSizeStyleClass(), this);
 
         global.stage.remove_child(global.window_group);
         this.uiGroup.add_child(global.window_group);
@@ -629,6 +638,34 @@ export const LayoutManager = GObject.registerClass({
         }
     }
 
+    _updateMonitorSizeStyleClass() {
+        const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+        let styleClass = null;
+
+        if (this.primaryMonitor) {
+            const {width, height} = this.primaryMonitor;
+            const size = Math.min(width, height) / scaleFactor;
+
+            if (size < MONITOR_SIZE_XSMALL_MAX)
+                styleClass = 'xsmall';
+            else if (size < MONITOR_SIZE_SMALL_MAX)
+                styleClass = 'small';
+            else if (size < MONITOR_SIZE_MEDIUM_MAX)
+                styleClass = 'medium';
+            else
+                styleClass = 'large';
+        }
+
+        if (styleClass === this._monitorSizeStyleClass)
+            return;
+
+        if (this._monitorSizeStyleClass)
+            this.uiGroup.remove_style_class_name(this._monitorSizeStyleClass);
+        if (styleClass)
+            this.uiGroup.add_style_class_name(styleClass);
+        this._monitorSizeStyleClass = styleClass;
+    }
+
     _monitorsChanged() {
         this._updateMonitors();
         this._updateBoxes();
@@ -636,6 +673,7 @@ export const LayoutManager = GObject.registerClass({
         this._updateBackgrounds().catch(logError);
         this._updateFullscreen();
         this._updateVisibility();
+        this._updateMonitorSizeStyleClass();
         this._queueUpdateRegions();
 
         this.emit('monitors-changed');
