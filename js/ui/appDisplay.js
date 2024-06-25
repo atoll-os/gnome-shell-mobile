@@ -1353,6 +1353,7 @@ export class AppDisplay extends BaseAppView {
             x_expand: true,
             y_expand: true,
             reactive: true,
+            name: 'appDisplay',
         });
 
         this._pageManager = new PageManager();
