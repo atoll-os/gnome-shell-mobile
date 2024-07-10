@@ -797,8 +797,9 @@ export const UnlockDialog = GObject.registerClass({
     }
 
     _onKeyPress() {
-        if (this._activePage === this._promptBox ||
-            (this._promptBox && this._promptBox.visible))
+        const focus = global.stage.key_focus;
+        if (this._activePage === this._promptBox &&
+            this._authPrompt && this._authPrompt.contains(focus))
             return Clutter.EVENT_PROPAGATE;
 
         const [, keyval, _, unichar] = this._keyController.get_key();
