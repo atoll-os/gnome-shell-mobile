@@ -66,6 +66,13 @@ $default_key_bg_color: if($variant=='light', darken($key_bg_color, 11%), darken(
   StIcon { icon-size: $medium_scalable_icon_size; }
 }
 
+#uiGroup.xsmall.horizontal .keyboard-key {
+  @include fontsize($base_font_size + 1pt);
+
+  StIcon { icon-size: 16px; }
+  min-height: 0;
+}
+
 // long press on a key popup
 .keyboard-subkeys-boxpointer {
   -arrow-border-radius: $base_border_radius * 2 + $base_padding;
