@@ -845,7 +845,11 @@ export const AuthPrompt = GObject.registerClass({
         else
             this.verificationStatus = AuthPromptStatus.VERIFYING;
 
+        this.updateSensitivity({sensitive: canRetry});
+        this.setActorInDefaultButtonWell(null);
+
         if (wasQueryingService) {
+            this.clear();
             this.emit('failed');
             wiggle(this._entryArea);
         }
@@ -939,6 +943,9 @@ export const AuthPrompt = GObject.registerClass({
     }
 
     clear(params) {
+        if (this.verificationStatus === AuthPromptStatus.VERIFICATION_IN_PROGRESS)
+            return;
+
         const {reuseEntryText} = Params.parse(params, {
             reuseEntryText: false,
         });
