@@ -393,11 +393,6 @@ export const UnlockDialog = GObject.registerClass({
     }
 
     _onKeyPress() {
-        const focus = global.stage.key_focus;
-        if (this._activePage === this._promptBox &&
-            this._authPrompt && this._authPrompt.contains(focus))
-            return Clutter.EVENT_PROPAGATE;
-
         const [, keyval, _, unichar] = this._keyController.get_key();
         if (keyval === Clutter.KEY_Shift_L ||
             keyval === Clutter.KEY_Shift_R ||
@@ -405,10 +400,21 @@ export const UnlockDialog = GObject.registerClass({
             keyval === Clutter.KEY_Caps_Lock)
             return Clutter.EVENT_PROPAGATE;
 
-        this._showPrompt();
+        if (keyval === Clutter.KEY_Escape) {
+            this._authPrompt.clear();
+            this._showClock();
+            return Clutter.EVENT_STOP;
+        }
+
+        if (this._activePage !== this._promptBox)
+            this._showPrompt();
+
+        const focus = global.stage.key_focus;
+        if (focus === this._authPrompt._entry.clutter_text)
+            return Clutter.EVENT_PROPAGATE;
 
         if (GLib.unichar_isgraph(unichar))
-            this._authPrompt.startPreemptiveInput(unichar);
+            this._authPrompt.addCharacter(unichar);
 
         return Clutter.EVENT_PROPAGATE;
     }
