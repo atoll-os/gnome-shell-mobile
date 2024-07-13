@@ -109,6 +109,14 @@ export class ScreenShield extends Signals.EventEmitter {
         this._loginManager.connect('prepare-for-sleep',
             this._prepareForSleep.bind(this));
 
+        // The unlock prompt is of no use while the display is off; go back to
+        // the clock page whenever the display leaves the ON state.
+        this._monitorManager = global.backend.get_monitor_manager();
+        this._monitorManager.connectObject('power-save-mode-changed', () => {
+            if (this._monitorManager.power_save_mode !== Meta.PowerSaveMode.ON)
+                this.cancelUnlock();
+        }, this);
+
         this._loginSession = null;
         this._getLoginSession();
 
@@ -827,6 +835,10 @@ export class ScreenShield extends Signals.EventEmitter {
             this._dialog.activate();
         else
             this._dialog.grab_key_focus();
+    }
+
+    cancelUnlock() {
+        this._dialog?.cancelUnlock();
     }
 
     _lockScreenShown(params) {
