@@ -135,13 +135,13 @@ export const ResetType = {
 
 export const PinUnlockKeyboard = GObject.registerClass({
     Signals: {
-        'char': { param_types: [GObject.TYPE_STRING] },
+        'char': {param_types: [GObject.TYPE_STRING]},
         'delete-last': {},
         'delete-all': {},
         'show-full-keyboard': {},
     },
 }, class PinUnlockKeyboard extends St.Widget {
-    _init(gdmClient, mode) {
+    _init(_gdmClient, _mode) {
         super._init({
             style_class: 'pin-unlock-keyboard',
         });
@@ -157,6 +157,7 @@ export const PinUnlockKeyboard = GObject.registerClass({
 
     _createGrid() {
         let number = 1;
+        const buttons = [];
 
         for (let row = 0; row < 4; row++) {
             for (let col = 0; col < 3; col++) {
@@ -167,6 +168,7 @@ export const PinUnlockKeyboard = GObject.registerClass({
                     x_expand: true,
                     y_expand: true,
                 });
+                buttons.push(button);
 
                 const isSpecialKey = number === 10 || number === 12;
                 const numericKeyval = number === 11 ? 0 : number;
@@ -214,6 +216,16 @@ export const PinUnlockKeyboard = GObject.registerClass({
                 number++;
             }
         }
+
+        buttons.forEach(button => {
+            buttons.forEach(other => {
+                if (other === button)
+                    return;
+
+                button.get_click_gesture().can_not_cancel(other.get_click_gesture());
+                button.get_click_gesture().recognize_independently_from(other.get_click_gesture());
+            });
+        });
     }
 });
 
@@ -282,7 +294,7 @@ export const PinEntryIndicator = GObject.registerClass({
 
                 delay += 80;
             }
-        }
+        };
 
         this._loadingAnimation = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
             playAnimation();
@@ -1115,7 +1127,7 @@ export const AuthPrompt = GObject.registerClass({
 
             const {naturalHeightSet} = this._message;
             this._message.natural_height_set = false;
-            let [, height] = this._message.get_preferred_height(-1);
+            const [, height] = this._message.get_preferred_height(-1);
             this._message.natural_height_set = naturalHeightSet;
 
             this._message.ease({
@@ -1147,9 +1159,6 @@ export const AuthPrompt = GObject.registerClass({
                     });
                 },
             });
-
-
-
         }
     }
 
