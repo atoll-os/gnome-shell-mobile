@@ -747,7 +747,11 @@ export const AuthPrompt = GObject.registerClass({
     }
 
     _onShowMessage({message, type, shouldWiggle, showMessageResolver}) {
-        this.setMessage(message, type);
+        // urgh.. even though this text comes from gdm, it seems there's no way to
+        // detect that it's *this* message particularly other than checking the string
+        // let's at least make the experience nice for english.
+        if (message !== 'Sorry, password authentication didn’t work. Please try again.')
+            this.setMessage(message, type);
         this.emit('prompted');
 
         // If we're showing a message and no auth widget is currently visible,
