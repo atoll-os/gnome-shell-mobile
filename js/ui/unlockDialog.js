@@ -654,6 +654,9 @@ export const UnlockDialog = GObject.registerClass({
         this._pinEntryIndicator.setIsLoading(false);
 
         this._showClock();
+
+        this._authPrompt.reset();
+        this._authPrompt.updateSensitivity({sensitive: true});
     }
 
     _onReset(authPrompt, resetType) {
@@ -702,8 +705,7 @@ export const UnlockDialog = GObject.registerClass({
     }
 
     _escape() {
-        if (this._authPrompt && this.allowCancel)
-            this._authPrompt.cancel();
+        this._showClock();
     }
 
     _swipeBegin(tracker, monitor) {
@@ -781,10 +783,6 @@ export const UnlockDialog = GObject.registerClass({
             Main.timeLimitsManager.shouldLockSession);
     }
 
-    cancel() {
-        if (this._authPrompt)
-            this._authPrompt.cancel();
-    }
 
     finish(onComplete) {
         if (!this._authPrompt) {
