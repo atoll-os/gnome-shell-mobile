@@ -1283,6 +1283,10 @@ export const LayoutManager = GObject.registerClass({
         // so queue an update now.
         this._queueUpdateRegions();
     }
+
+    get starting_up() {
+        return this._startingUp;
+    }
 });
 
 
