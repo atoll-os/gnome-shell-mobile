@@ -9,6 +9,7 @@ import St from 'gi://St';
 import * as AppDisplay from './appDisplay.js';
 import * as Background from './background.js';
 import * as Dash from './dash.js';
+import * as Layout from './layout.js';
 import * as Main from './main.js';
 import * as Overview from './overview.js';
 import * as Search from './search.js';
@@ -378,22 +379,24 @@ class ControlsManager extends St.Widget {
             this._stateAdjustment);
         this._appDisplay = new AppDisplay.AppDisplay();
 
-        let monitor = Main.layoutManager.monitors[Main.layoutManager.primaryIndex];
-        const wallpaper = new St.Widget({
-            x: monitor.x,
-            y: monitor.y,
-            width: monitor.width,
-            height: monitor.height,
-        });
+        const wallpaper = new Clutter.Actor();
+        wallpaper.add_constraint(new Layout.MonitorConstraint({primary: true}));
         Main.wm.workspaceTracker.bind_property('single-window-workspaces',
             wallpaper, 'visible',
             GObject.BindingFlags.SYNC_CREATE);
 
-        const bgManager = new Background.BackgroundManager({
-            container: wallpaper,
-            monitorIndex: Main.layoutManager.primaryIndex,
-            controlPosition: false,
-        });
+        const updateBgManager = () => {
+            this._bgManager?.destroy();
+
+            this._bgManager = new Background.BackgroundManager({
+                container: wallpaper,
+                monitorIndex: Main.layoutManager.primaryIndex,
+                controlPosition: false,
+            });
+        }
+        updateBgManager();
+
+        Main.layoutManager.connectObject('monitors-changed', updateBgManager, this);
 
         this.add_child(wallpaper);
         this.add_child(this._searchEntryBin);
