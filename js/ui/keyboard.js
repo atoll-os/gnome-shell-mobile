@@ -1771,9 +1771,9 @@ export const Keyboard = GObject.registerClass({
             keyboardModel = new KeyboardModel('number');
         } else if (purpose === Clutter.InputContentPurpose.PHONE) {
             keyboardModel = new KeyboardModel('phone');
-        } else if (purpose === Clutter.InputContentPurpose.EMAIL) {
+        } else if (Main.layoutManager.size_class !== SizeClass.XSMALL && purpose === Clutter.InputContentPurpose.EMAIL) {
             keyboardModel = new KeyboardModel('email');
-        } else if (purpose === Clutter.InputContentPurpose.URL) {
+        } else if (Main.layoutManager.size_class !== SizeClass.XSMALL && purpose === Clutter.InputContentPurpose.URL) {
             keyboardModel = new KeyboardModel('url');
         } else {
             let groups = [groupName];
