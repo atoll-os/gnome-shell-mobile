@@ -239,10 +239,8 @@ class ActivitiesButton extends PanelMenu.Button {
         this._xdndTimeOut = 0;
 
         this._clickGesture = new Clutter.ClickGesture();
-        this._clickGesture.connect('recognize', () => {
-            if (Main.overview.shouldToggleByCornerOrButton())
-                Main.overview.toggle();
-        });
+        this._clickGesture.connect('may-recognize', () => Main.overview.shouldToggleByCornerOrButton());
+        this._clickGesture.connect('recognize', () => Main.overview.toggle());
         this.add_action(this._clickGesture);
     }
 
