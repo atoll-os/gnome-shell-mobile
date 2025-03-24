@@ -469,7 +469,7 @@ const WorkspaceTracker = GObject.registerClass({
 
             /* There must always be a default workspace, don't remove that one */
             if (this._workspaces.length > 1)
-                workspaceManager.remove_workspace(workspace, 0);
+                workspaceManager.remove_workspace(workspace, global.get_current_time());
             else
                 log("WS: nope, it's the default one");
         } else {
@@ -481,7 +481,7 @@ const WorkspaceTracker = GObject.registerClass({
             if (workspace.workspace_index === this._workspaces.length - 1)
                 return;
 
-            workspaceManager.remove_workspace(workspace, 0);
+            workspaceManager.remove_workspace(workspace, global.get_current_time());
         }
     }
 
@@ -854,7 +854,7 @@ log("WindowManager: shown");
         if (!Meta.prefs_get_dynamic_workspaces())
             return null;
 
-        let newWorkspaceIndex;
+        let newWorkspace;
 
         /* The default workspace always exists, if it's empty and not
          * reserved already, use it.
@@ -864,17 +864,12 @@ log("WindowManager: shown");
             !this._workspaces[0]._splashscreenGraceTimeoutId &&
             !this._workspaces[0]._newTilingWorkspaceTimeoutId &&
             !this._workspaceHasOwnWindows(this._workspaces[0])) {
-            newWorkspaceIndex = 0;
+            newWorkspace = this._workspaces[0];
         } else {
             const workspaceManager = global.workspace_manager;
 
-            workspaceManager.append_new_workspace(false, time);
-            newWorkspaceIndex = workspaceManager.n_workspaces - 1;
+            newWorkspace = workspaceManager.append_new_workspace(false, time);
         }
-log("WS: created app workspace index " + newWorkspaceIndex);
-        const newWorkspace = this._workspaces[newWorkspaceIndex];
-        if (!newWorkspace)
-            throw new Error();
 
         newWorkspace.activate(time);
 
