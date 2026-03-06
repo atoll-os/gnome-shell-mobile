@@ -466,8 +466,10 @@ export class WindowPreview extends Shell.WindowPreview {
         const windows = this.window_container.layout_manager.get_windows();
 
         // Delete all windows, starting from the bottom-most (most-modal) one
-        for (const window of windows.reverse())
-            window.delete(global.get_current_time());
+        for (const window of windows.reverse()) {
+            if (window.can_close())
+                window.delete(global.get_current_time());
+        }
 
         this._closeRequested = true;
     }
