@@ -668,7 +668,7 @@ class FocusTracker extends Signals.EventEmitter {
                 GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
                     const windowActor = window.get_compositor_private();
                     if (!windowActor)
-                        return GLib.SOURCE_CONTINUE;
+                        return GLib.SOURCE_REMOVE;
 
                     // We assume skip_taskbar windows are popovers
                     if (window.skip_taskbar) {
