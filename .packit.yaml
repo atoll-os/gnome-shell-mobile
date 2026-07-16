@@ -1,0 +1,50 @@
+# Packit configuration for GNOME Mobile gnome-shell builds.
+# https://packit.dev/docs/configuration/
+#
+# The RPM version is derived from the meson project version and the
+# specfile is the current Fedora Rawhide one, adapted at build time by
+# .packit/prepare-spec.sh (which fails loudly if dist-git drifts).
+upstream_package_name: gnome-shell
+downstream_package_name: gnome-shell
+upstream_project_url: https://gitlab.gnome.org/World/MobileShell/gnome-shell-mobile
+issue_repository: https://gitlab.gnome.org/World/MobileShell/gnome-shell-mobile
+specfile_path: .packit_rpm/gnome-shell.spec
+srpm_build_deps:
+  - git-core
+  - meson
+actions:
+  get-current-version:
+    - ./.packit/get-version.sh
+  post-upstream-clone:
+    - ./.packit/prepare-spec.sh
+  create-archive:
+    - ./.packit/create-archive.sh
+jobs:
+  # Push builds land in the shared GNOME Mobile COPR; its own repository
+  # is part of the COPR buildroot, which provides the lockstep mutter and
+  # gnome-settings-daemon dependencies.
+  # Packit matches `branch` as a regular expression from the start of the
+  # branch name, so the names are anchored. The GNOME 51 stack builds from
+  # mobile-51, its long-lived branch; mobile carries the stack on upstream
+  # main, which builds into @mobility/gnome-mobile-devel.
+  - job: copr_build
+    trigger: commit
+    branch: "^mobile-51$"
+    owner: "@mobility"
+    project: gnome-mobile
+    # Only Fedora 45 and Rawhide have the GNOME 51 platform; until Fedora 45
+    # is released, fedora-latest-stable would also build for Fedora 44.
+    targets: &targets
+      - fedora-rawhide-x86_64
+      - fedora-rawhide-aarch64
+      - fedora-45-x86_64
+      - fedora-45-aarch64
+  # Merge request builds go to a throwaway Packit COPR, so the GNOME
+  # Mobile COPR must be added explicitly for the lockstep dependencies.
+  # Here `branch` is the target branch.
+  - job: copr_build
+    trigger: pull_request
+    branch: "^mobile-51$"
+    additional_repos:
+      - copr://@mobility/gnome-mobile
+    targets: *targets
