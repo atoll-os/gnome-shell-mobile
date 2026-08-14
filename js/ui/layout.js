@@ -285,6 +285,12 @@ export const LayoutManager = GObject.registerClass({
             const monitorManager = global.backend.get_monitor_manager();
             monitorManager.disconnectObject(this);
 
+            // The keyboardBox lives in the input panel group and carries a
+            // JS-defined MonitorConstraint; destroy it while the JS context
+            // is still alive, or clearing the constraint during stage
+            // destruction calls into a freed vtable.
+            this.keyboardBox.destroy();
+
             const adoptedUiGroupActors = [
                 global.window_group,
                 global.top_window_group,
@@ -366,7 +372,7 @@ export const LayoutManager = GObject.registerClass({
             name: 'keyboardBox',
             visible: false,
         });
-        this.addTopChrome(this.keyboardBox);
+        inputPanelGroup.add_child(this.keyboardBox);
         this._keyboardHeightNotifyId = 0;
 
         this.screenshotUIGroup = new St.Widget({
