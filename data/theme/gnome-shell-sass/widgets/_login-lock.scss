@@ -14,7 +14,6 @@ $_gdm_dialog_width: 21em;
 
   .login-dialog-prompt-layout {
     width: $_gdm_dialog_width * 1.2;
-    max-height: 550px;
   }
 
   .login-dialog-input-well {
@@ -58,6 +57,12 @@ $_gdm_dialog_width: 21em;
 .login-dialog {
   .login-dialog-prompt-entry {
     @extend %system_entry;
+  }
+
+  // Upstream's fixed prompt height is kept for the login screen only; the
+  // mobile lock screen shows the prompt as a natural-height bottom sheet.
+  .login-dialog-prompt-layout {
+    height: 550px;
   }
 }
 

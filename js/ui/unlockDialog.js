@@ -282,11 +282,6 @@ export const UnlockDialog = GObject.registerClass({
         Main.ctrlAltTabManager.addGroup(this, _('Unlock Window'), 'dialog-password-symbolic');
 
 
-        this._bottomButtonGroup = new St.BoxLayout({
-            style_class: 'login-dialog-bottom-button-group',
-        });
-        this._bottomButtonGroup.set_pivot_point(0.5, 0.5);
-
         // Switch User button
         this._otherUserButton = new St.Button({
             style_class: 'login-dialog-button switch-user-button',
@@ -298,33 +293,6 @@ export const UnlockDialog = GObject.registerClass({
             label: _('Switch User…'),
         });
         this._otherUserButton.connect('clicked', this._otherUserClicked.bind(this));
-
-        // Login Options button
-        this._authMenuButton = new AuthMenuButton.AuthMenuButton({
-            accessible_name: _('Login Options'),
-            visible: false,
-            y_align: Clutter.ActorAlign.END,
-        });
-        this._authMenuButton.connect('active-item-changed', () => {
-            const authMechanism = this._authMenuButton.getActiveItem();
-            if (!authMechanism)
-                return;
-
-            this._selectAuthMechanism(authMechanism);
-            this._authMenuButton.closeMenu();
-        });
-        this._bottomButtonGroup.add_child(this._authMenuButton);
-
-        // Auth Indicators
-        this._authIndicatorButton = new AuthMenuButton.AuthMenuButtonIndicator({
-            accessible_name: _('Background Authentication Methods'),
-            animateVisibility: true,
-            visible: false,
-        });
-        this._authIndicatorButton.set_pivot_point(0.5, 0.5);
-
-        this._promptBox.add_child(this._bottomButtonGroup);
-        this._promptBox.add_child(this._authIndicatorButton);
 
         this._screenSaverSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.screensaver'});
 
@@ -517,9 +485,35 @@ export const UnlockDialog = GObject.registerClass({
                 }
             });
 
-            this._promptBox.insert_child_at_index(pinEntryIndicator, 0);
-            this._promptBox.insert_child_at_index(this._authPrompt, 1);
-            this._promptBox.insert_child_at_index(this._pinUnlockKeyboard, 2);
+            this._promptBox.add_child(pinEntryIndicator);
+            this._promptBox.add_child(this._authPrompt);
+            this._promptBox.add_child(this._pinUnlockKeyboard);
+
+            // Auth mechanism selection (web login, passkey, ...); see the
+            // matching upstream UI in 51's unlockDialog. TODO: placement
+            // needs mobile design attention.
+            this._authMenuButton = new AuthMenuButton.AuthMenuButton({
+                accessible_name: _('Login Options'),
+                visible: false,
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+            this._authMenuButton.connect('active-item-changed', () => {
+                const authMechanism = this._authMenuButton.getActiveItem();
+                if (!authMechanism)
+                    return;
+
+                this._selectAuthMechanism(authMechanism);
+                this._authMenuButton.closeMenu();
+            });
+            this._promptBox.add_child(this._authMenuButton);
+
+            this._authIndicatorButton = new AuthMenuButton.AuthMenuButtonIndicator({
+                accessible_name: _('Background Authentication Methods'),
+                animateVisibility: true,
+                visible: false,
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+            this._promptBox.add_child(this._authIndicatorButton);
 
             this._emergencyButton = new St.Button({
                 style_class: 'emergency-call-button',
@@ -576,7 +570,16 @@ export const UnlockDialog = GObject.registerClass({
         if (this._authPrompt) {
             this._authPrompt.destroy();
             this._authPrompt = null;
-            this._authIndicatorButton.clearItems();
+        }
+
+        if (this._authMenuButton) {
+            this._authMenuButton.destroy();
+            this._authMenuButton = null;
+        }
+
+        if (this._authIndicatorButton) {
+            this._authIndicatorButton.destroy();
+            this._authIndicatorButton = null;
         }
 
         if (this._pinUnlockKeyboard) {
