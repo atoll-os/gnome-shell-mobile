@@ -430,9 +430,26 @@ export const IconGridLayout = GObject.registerClass({
             this._pages[pageIndex].children.filter(actor => actor.visible);
     }
 
-    _updatePages() {
-        for (let i = 0; i < this._pages.length; i++)
+    /**
+     * updatePages:
+     *
+     * Updates the pagination and the icon size after the number of rows
+     * or columns per page changed: Items that no longer fit on their page
+     * are moved to the following pages and, unless incomplete pages are
+     * allowed, pages are filled up with the items of the following ones.
+     *
+     * This may add or remove pages, so it must not be called from within
+     * an allocation cycle.
+     */
+    updatePages() {
+        for (let i = 0; i < this._pages.length; i++) {
             this._relocateSurplusItems(i);
+
+            if (!this.allowIncompletePages)
+                this._fillItemVacancies(i);
+        }
+
+        this._updateIconSize();
     }
 
     _unlinkItem(item) {
@@ -988,6 +1005,20 @@ export const IconGridLayout = GObject.registerClass({
             resolve => this._iconSizeUpdateResolveCbs.push(resolve));
     }
 
+    _updateIconSize() {
+        const iconSize = this._findBestIconSize();
+
+        if (this._iconSize === iconSize)
+            return;
+
+        this._iconSize = iconSize;
+
+        for (const child of this._container)
+            child.icon.setIconSize(iconSize);
+
+        this.notify('icon-size');
+    }
+
     adaptToSize(pageWidth, pageHeight) {
         if (this._pageWidth === pageWidth && this._pageHeight === pageHeight)
             return;
@@ -1000,16 +1031,7 @@ export const IconGridLayout = GObject.registerClass({
             const laters = global.compositor.get_laters();
             this._updateIconSizesLaterId =
                 laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
-                    const iconSize = this._findBestIconSize();
-
-                    if (this._iconSize !== iconSize) {
-                        this._iconSize = iconSize;
-
-                        for (const child of this._container)
-                            child.icon.setIconSize(iconSize);
-
-                        this.notify('icon-size');
-                    }
+                    this._updateIconSize();
 
                     this._updateIconSizesLaterId = 0;
                     return GLib.SOURCE_REMOVE;
@@ -1189,8 +1211,17 @@ export const IconGrid = GObject.registerClass({
         this._gridModes = defaultGridModes;
         this._currentPage = 0;
         this._currentMode = -1;
+        this._updateGridModeLaterId = 0;
 
-        this.connect('destroy', () => layoutManager.disconnect(pagesChangedId));
+        this.connect('destroy', () => {
+            layoutManager.disconnect(pagesChangedId);
+
+            if (this._updateGridModeLaterId !== 0) {
+                const laters = global.compositor.get_laters();
+                laters.remove(this._updateGridModeLaterId);
+                this._updateGridModeLaterId = 0;
+            }
+        });
     }
 
     vfunc_child_added(child) {
@@ -1240,7 +1271,44 @@ export const IconGrid = GObject.registerClass({
             }
         }
 
-        this._setGridMode(bestMode);
+        return bestMode;
+    }
+
+    _updateGridMode(width, height) {
+        const modeIndex = this._findBestModeForSize(width, height);
+
+        if (modeIndex === this._currentMode)
+            return;
+
+        // Switching between modes with the same number of items per page
+        // only changes the shape of the pages, which the layout manager
+        // handles as part of the allocation.
+        const mode = this._gridModes[modeIndex];
+        if (modeIndex === -1 || mode.rows * mode.columns === this.itemsPerPage) {
+            this._setGridMode(modeIndex);
+            return;
+        }
+
+        // A different number of items per page means moving items between
+        // pages, and adding or removing pages. That changes the size of
+        // the grid and must not happen from within an allocation, so keep
+        // the current mode for now and finish the switch before the next
+        // frame is laid out.
+        if (this._updateGridModeLaterId !== 0)
+            return;
+
+        const laters = global.compositor.get_laters();
+        this._updateGridModeLaterId =
+            laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+                this._updateGridModeLaterId = 0;
+
+                const [allocWidth, allocHeight] = this.allocation.get_size();
+                this._setGridMode(this._findBestModeForSize(allocWidth, allocHeight));
+                this.layout_manager.updatePages();
+                this.queue_relayout();
+
+                return GLib.SOURCE_REMOVE;
+            });
     }
 
     vfunc_child_removed(child) {
@@ -1250,7 +1318,7 @@ export const IconGrid = GObject.registerClass({
 
     vfunc_allocate(box) {
         const [width, height] = box.get_size();
-        this._findBestModeForSize(width, height);
+        this._updateGridMode(width, height);
         this.layout_manager.adaptToSize(width, height);
         super.vfunc_allocate(box);
     }
@@ -1454,6 +1522,7 @@ export const IconGrid = GObject.registerClass({
 
     setGridModes(modes) {
         this._gridModes = modes ? modes : defaultGridModes;
+        this._currentMode = -1;
         this.queue_relayout();
     }
 
