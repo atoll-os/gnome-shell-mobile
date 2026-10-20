@@ -544,13 +544,6 @@ on_gtk_application_id_changed (MetaWindow  *window,
 }
 
 static void
-on_window_unmanaged (MetaWindow *window,
-                     gpointer    user_data)
-{
-  disassociate_window (SHELL_WINDOW_TRACKER (user_data), window);
-}
-
-static void
 track_window (ShellWindowTracker *self,
               MetaWindow      *window)
 {
@@ -566,7 +559,6 @@ track_window (ShellWindowTracker *self,
   g_signal_connect (window, "notify::wm-class", G_CALLBACK (on_wm_class_changed), self);
   g_signal_connect (window, "notify::title", G_CALLBACK (on_title_changed), self);
   g_signal_connect (window, "notify::gtk-application-id", G_CALLBACK (on_gtk_application_id_changed), self);
-  g_signal_connect (window, "unmanaged", G_CALLBACK (on_window_unmanaged), self);
 
   _shell_app_add_window (app, window);
 
@@ -574,9 +566,9 @@ track_window (ShellWindowTracker *self,
 }
 
 static void
-on_window_created (MetaDisplay *display,
-                   MetaWindow  *window,
-                   gpointer     user_data)
+on_window_added (MetaCompositor *compositor,
+                 MetaWindow     *window,
+                 gpointer        user_data)
 {
   track_window (SHELL_WINDOW_TRACKER (user_data), window);
 }
@@ -599,11 +591,18 @@ disassociate_window (ShellWindowTracker   *self,
   g_signal_handlers_disconnect_by_func (window, G_CALLBACK (on_wm_class_changed), self);
   g_signal_handlers_disconnect_by_func (window, G_CALLBACK (on_title_changed), self);
   g_signal_handlers_disconnect_by_func (window, G_CALLBACK (on_gtk_application_id_changed), self);
-  g_signal_handlers_disconnect_by_func (window, G_CALLBACK (on_window_unmanaged), self);
 
   g_signal_emit (self, signals[TRACKED_WINDOWS_CHANGED], 0);
 
   g_object_unref (app);
+}
+
+static void
+on_window_removed (MetaCompositor *compositor,
+                   MetaWindow     *window,
+                   gpointer        user_data)
+{
+  disassociate_window (SHELL_WINDOW_TRACKER (user_data), window);
 }
 
 static void
@@ -626,8 +625,13 @@ init_window_tracking (ShellWindowTracker *self)
   g_signal_connect_object (display, "notify::focus-window",
                            G_CALLBACK (on_focus_window_changed), self,
                            G_CONNECT_DEFAULT);
-  g_signal_connect_object (display, "window-created",
-                           G_CALLBACK (on_window_created), self,
+  /* The compositor only announces windows that have something to show;
+   * Wayland windows that have not been mapped yet are of no interest */
+  g_signal_connect_object (meta_display_get_compositor (display), "window-added",
+                           G_CALLBACK (on_window_added), self,
+                           G_CONNECT_DEFAULT);
+  g_signal_connect_object (meta_display_get_compositor (display), "window-removed",
+                           G_CALLBACK (on_window_removed), self,
                            G_CONNECT_DEFAULT);
 }
 
