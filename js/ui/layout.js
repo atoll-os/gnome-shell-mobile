@@ -27,11 +27,26 @@ const HOT_CORNER_PRESSURE_TIMEOUT = 1000; // ms
 const SCREEN_TRANSITION_DELAY = 250; // ms
 const SCREEN_TRANSITION_DURATION = 500; // ms
 
-// Thresholds for the monitor size style classes, applied to the smaller
-// dimension of the primary monitor in logical pixels
+// Thresholds for the size classes, applied to the smaller dimension of the
+// primary monitor in logical pixels
 const MONITOR_SIZE_XSMALL_MAX = 600;
 const MONITOR_SIZE_SMALL_MAX = 900;
 const MONITOR_SIZE_MEDIUM_MAX = 1200;
+
+/** @enum {number} */
+export const SizeClass = {
+    XSMALL: 0,
+    SMALL: 1,
+    MEDIUM: 2,
+    LARGE: 3,
+};
+
+const SIZE_CLASS_STYLE_CLASSES = {
+    [SizeClass.XSMALL]: 'xsmall',
+    [SizeClass.SMALL]: 'small',
+    [SizeClass.MEDIUM]: 'medium',
+    [SizeClass.LARGE]: 'large',
+};
 
 export const MonitorConstraint = GObject.registerClass({
     Properties: {
@@ -192,6 +207,12 @@ const defaultParams = {
 };
 
 export const LayoutManager = GObject.registerClass({
+    Properties: {
+        'size-class': GObject.ParamSpec.uint(
+            'size-class', null, null,
+            GObject.ParamFlags.READABLE,
+            SizeClass.XSMALL, SizeClass.LARGE, SizeClass.LARGE),
+    },
     Signals: {
         'hot-corners-changed': {},
         'startup-complete': {},
@@ -226,8 +247,10 @@ export const LayoutManager = GObject.registerClass({
 
         global.stage.add_child(this.uiGroup);
 
+        this._sizeClass = SizeClass.LARGE;
+        this._sizeStyleClass = null;
         St.ThemeContext.get_for_stage(global.stage).connectObject(
-            'notify::scale-factor', () => this._updateMonitorSizeStyleClass(), this);
+            'notify::scale-factor', () => this._updateSizeClass(), this);
 
         global.stage.remove_child(global.window_group);
         this.uiGroup.add_child(global.window_group);
@@ -638,32 +661,53 @@ export const LayoutManager = GObject.registerClass({
         }
     }
 
-    _updateMonitorSizeStyleClass() {
+    /**
+     * The size class of the primary monitor, a SizeClass; it keeps its
+     * last value while there is no primary monitor.
+     *
+     * @type {SizeClass}
+     */
+    get size_class() {
+        return this._sizeClass;
+    }
+
+    _computeSizeClass() {
         const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
-        let styleClass = null;
+        const {width, height} = this.primaryMonitor;
+        const size = Math.min(width, height) / scaleFactor;
 
+        if (size < MONITOR_SIZE_XSMALL_MAX)
+            return SizeClass.XSMALL;
+        else if (size < MONITOR_SIZE_SMALL_MAX)
+            return SizeClass.SMALL;
+        else if (size < MONITOR_SIZE_MEDIUM_MAX)
+            return SizeClass.MEDIUM;
+        else
+            return SizeClass.LARGE;
+    }
+
+    _updateSizeClass() {
         if (this.primaryMonitor) {
-            const {width, height} = this.primaryMonitor;
-            const size = Math.min(width, height) / scaleFactor;
+            const sizeClass = this._computeSizeClass();
 
-            if (size < MONITOR_SIZE_XSMALL_MAX)
-                styleClass = 'xsmall';
-            else if (size < MONITOR_SIZE_SMALL_MAX)
-                styleClass = 'small';
-            else if (size < MONITOR_SIZE_MEDIUM_MAX)
-                styleClass = 'medium';
-            else
-                styleClass = 'large';
+            if (this._sizeClass !== sizeClass) {
+                this._sizeClass = sizeClass;
+                this.notify('size-class');
+            }
         }
 
-        if (styleClass === this._monitorSizeStyleClass)
+        // The theme selects on the class with "#uiGroup.small" and friends
+        const styleClass = this.primaryMonitor
+            ? SIZE_CLASS_STYLE_CLASSES[this._sizeClass] : null;
+
+        if (styleClass === this._sizeStyleClass)
             return;
 
-        if (this._monitorSizeStyleClass)
-            this.uiGroup.remove_style_class_name(this._monitorSizeStyleClass);
+        if (this._sizeStyleClass)
+            this.uiGroup.remove_style_class_name(this._sizeStyleClass);
         if (styleClass)
             this.uiGroup.add_style_class_name(styleClass);
-        this._monitorSizeStyleClass = styleClass;
+        this._sizeStyleClass = styleClass;
     }
 
     _monitorsChanged() {
@@ -673,7 +717,7 @@ export const LayoutManager = GObject.registerClass({
         this._updateBackgrounds().catch(logError);
         this._updateFullscreen();
         this._updateVisibility();
-        this._updateMonitorSizeStyleClass();
+        this._updateSizeClass();
         this._queueUpdateRegions();
 
         this.emit('monitors-changed');
