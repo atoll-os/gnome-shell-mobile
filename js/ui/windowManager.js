@@ -251,11 +251,8 @@ class WorkspaceTracker {
                 emptyWorkspaces[index] = false;
         }
 
-        const windows = global.get_window_actors();
-        for (i = 0; i < windows.length; i++) {
-            const actor = windows[i];
-            const win = actor.get_meta_window();
-
+        const windows = global.display.list_all_windows();
+        for (const win of windows) {
             if (win.is_on_all_workspaces())
                 continue;
 

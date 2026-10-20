@@ -263,10 +263,8 @@ export const WorkspaceThumbnail = GObject.registerClass({
         const workArea = Main.layoutManager.getWorkAreaForMonitor(this.monitorIndex);
         this.setPorthole(workArea.x, workArea.y, workArea.width, workArea.height);
 
-        const windows = global.get_window_actors().filter(actor => {
-            const win = actor.meta_window;
-            return win.located_on_workspace(metaWorkspace);
-        });
+        const windows = metaWorkspace.list_windows()
+            .map(win => win.get_compositor_private());
 
         // Create clones for windows that should be visible in the Overview
         this._windows = [];

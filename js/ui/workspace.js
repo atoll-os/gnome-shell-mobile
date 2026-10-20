@@ -1106,7 +1106,7 @@ class Workspace extends St.Widget {
 
         // Create clones for windows that should be
         // visible in the Overview
-        global.get_window_actors().map(a => this._doAddWindow(a.meta_window));
+        global.display.list_all_windows().forEach(w => this._doAddWindow(w));
     }
 
     _shouldLeaveOverview() {
