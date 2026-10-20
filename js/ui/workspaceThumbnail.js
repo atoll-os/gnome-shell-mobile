@@ -260,8 +260,15 @@ export const WorkspaceThumbnail = GObject.registerClass({
 
         this.connect('destroy', this._onDestroy.bind(this));
 
-        const workArea = Main.layoutManager.getWorkAreaForMonitor(this.monitorIndex);
-        this.setPorthole(workArea.x, workArea.y, workArea.width, workArea.height);
+        // Like ThumbnailsBox._updatePorthole(), fall back to the stage when
+        // the monitor is gone, e.g. while the last one is being removed
+        if (Main.layoutManager.monitors[this.monitorIndex]) {
+            const workArea = Main.layoutManager.getWorkAreaForMonitor(this.monitorIndex);
+            this.setPorthole(workArea.x, workArea.y, workArea.width, workArea.height);
+        } else {
+            const {x, y, width, height} = global.stage;
+            this.setPorthole(x, y, width, height);
+        }
 
         const windows = metaWorkspace.list_windows()
             .filter(win => win.exposed)
