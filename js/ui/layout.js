@@ -17,6 +17,7 @@ import * as Params from '../misc/params.js';
 import * as Ripples from './ripples.js';
 
 import {logErrorUnlessCancelled} from '../misc/errorUtils.js';
+import {loadInterfaceXML} from '../misc/fileUtils.js';
 
 export const STARTUP_ANIMATION_TIME = 500;
 export const BACKGROUND_FADE_ANIMATION_TIME = 1000;
@@ -40,6 +41,12 @@ export const SizeClass = {
     MEDIUM: 2,
     LARGE: 3,
 };
+
+// Chassis types, as reported by hostnamed, of handheld devices
+const HANDHELD_CHASSIS_TYPES = ['handset', 'tablet'];
+
+const HostnameIface = loadInterfaceXML('org.freedesktop.hostname1');
+const HostnameProxy = Gio.DBusProxy.makeProxyWrapper(HostnameIface);
 
 const SIZE_CLASS_STYLE_CLASSES = {
     [SizeClass.XSMALL]: 'xsmall',
@@ -251,6 +258,22 @@ export const LayoutManager = GObject.registerClass({
         this._sizeStyleClass = null;
         St.ThemeContext.get_for_stage(global.stage).connectObject(
             'notify::scale-factor', () => this._updateSizeClass(), this);
+
+        // The extra small size class is for handheld devices only
+        this._seat = global.stage.context.get_backend().get_default_seat();
+        this._seat.connectObject('notify::touch-mode',
+            () => this._updateSizeClass(), this);
+        this._chassisType = null;
+        this._hostnameProxy = new HostnameProxy(Gio.DBus.system,
+            'org.freedesktop.hostname1', '/org/freedesktop/hostname1',
+            (proxy, error) => {
+                // Without hostnamed, the touch mode alone tells
+                if (error)
+                    return;
+
+                this._chassisType = proxy.Chassis;
+                this._updateSizeClass();
+            }, null, Gio.DBusProxyFlags.DO_NOT_CONNECT_SIGNALS);
 
         global.stage.remove_child(global.window_group);
         this.uiGroup.add_child(global.window_group);
@@ -677,13 +700,20 @@ export const LayoutManager = GObject.registerClass({
         const size = Math.min(width, height) / scaleFactor;
 
         if (size < MONITOR_SIZE_XSMALL_MAX)
-            return SizeClass.XSMALL;
+            return this._isHandheld() ? SizeClass.XSMALL : SizeClass.SMALL;
         else if (size < MONITOR_SIZE_SMALL_MAX)
             return SizeClass.SMALL;
         else if (size < MONITOR_SIZE_MEDIUM_MAX)
             return SizeClass.MEDIUM;
         else
             return SizeClass.LARGE;
+    }
+
+    _isHandheld() {
+        // A small display that comes with a keyboard and a pointer, like
+        // a netbook's, is not a handheld one
+        return this._seat.touch_mode ||
+            HANDHELD_CHASSIS_TYPES.includes(this._chassisType);
     }
 
     _updateSizeClass() {
