@@ -19,7 +19,6 @@ import * as PopupMenu from './popupMenu.js';
 import * as SwipeTracker from './swipeTracker.js';
 
 export const KEYBOARD_ANIMATION_TIME = 150;
-const KEY_LONG_PRESS_TIME = 250;
 
 const A11Y_APPLICATIONS_SCHEMA = 'org.gnome.desktop.a11y.applications';
 const SHOW_KEYBOARD = 'screen-keyboard-enabled';
@@ -224,9 +223,10 @@ class KeyContainer extends St.Widget {
                 this._gridLayout.attach(key,
                     left * KEY_SIZE * multi, top * KEY_SIZE,
                     width * KEY_SIZE * multi, height * KEY_SIZE);
-                this._keyContainerGesture.addKey(key,
+                this._keyContainerGesture.add_key(key,
                     Math.round(left * KEY_SIZE * multi), Math.round(top * KEY_SIZE),
-                    Math.round(width * KEY_SIZE * multi), Math.round(height * KEY_SIZE));
+                    Math.round(width * KEY_SIZE * multi), Math.round(height * KEY_SIZE),
+                    key.enabled);
             }
         }
     }
@@ -368,247 +368,24 @@ class LanguageSelectionPopup extends NoGrabPopup {
     }
 }
 
-const KeyContainerGesture = GObject.registerClass({
-    Signals: {
-    },
-}, class KeyContainerGesture extends Clutter.Gesture {
-    _init() {
-        super._init();
+/**
+ * Creates the gesture that drives the keys of a KeyContainer
+ *
+ * @returns {Shell.OskGesture}
+ */
+function createKeyContainerGesture() {
+    const gesture = new Shell.OskGesture({name: 'OSK key gesture'});
 
-        this._levels = new Map();
+    gesture.connect('key-pressed', (_gesture, key) => key.press());
+    gesture.connect('key-released', (_gesture, key) => key.release());
+    gesture.connect('key-cancelled', (_gesture, key) => key.cancel());
+    gesture.connect('long-press-begin',
+        (_gesture, key) => key.longPressBegin());
+    gesture.connect('long-press-moved',
+        (_gesture, key, actor) => key.longPressMoved(actor));
 
-        this._pressedKey = null;
-        this._currentPoint = null;
-        this._inLongPressDrag = false;
-        this._keyLongPressTimeout = 0;
-    }
-
-    _findNearestRowOrCol(array, index) {
-        let prevIndex = null;
-        for (let i = Math.floor(index); i >= 0; i--) {
-            if (array[i]) {
-                prevIndex = i;
-                break;
-            }
-        }
-
-        let nextIndex = null;
-        for (let i = Math.ceil(index); i < array.length; i++) {
-            if (array[i]) {
-                nextIndex = i;
-                break;
-            }
-        }
-
-        if (prevIndex !== null) {
-            if (prevIndex + array[prevIndex].size >= index)
-                return array[prevIndex];// direct hit
-
-            if (nextIndex !== null) {
-                const distanceToPrev = index - prevIndex;
-                const distanceToNext = nextIndex - index;
-
-                if (distanceToNext < distanceToPrev)
-                    return array[nextIndex];
-                else
-                    return array[prevIndex];
-            }
-
-            return array[prevIndex];
-        }
-
-        if (nextIndex !== null)
-            return array[nextIndex];
-
-        return null;
-    }
-
-    vfunc_should_handle_sequence(sequenceBeginEvent) {
-        const eventType = sequenceBeginEvent.type();
-
-        return eventType === Clutter.EventType.BUTTON_PRESS ||
-               eventType === Clutter.EventType.TOUCH_BEGIN;
-    }
-
-    _getKeyForCoords(coords) {
-        const levelData = this._levels.get(this._currentLevel);
-
-        const rowRatio = coords.y / this.actor.height;
-        const rowIndex = Math.floor(levelData.nRows * rowRatio);
-        const colRatio = coords.x / this.actor.width;
-        let colIndex = Math.floor(levelData.nCols * colRatio);
-
-        if (rowIndex < 0 || rowIndex >= levelData.nRows ||
-            colIndex < 0 || colIndex >= levelData.nCols)
-            return null;
-
-        // we always expect there to be a row
-        if (!levelData.rows[rowIndex][colIndex]) {
-            let nextCol = colIndex;
-            let prevCol = colIndex;
-
-            while (!levelData.rows[rowIndex][nextCol]) {
-                nextCol += 1;
-                if (nextCol === levelData.nCols) {
-                    nextCol = colIndex;
-                    break;
-                }
-            }
-
-            while (!levelData.rows[rowIndex][prevCol]) {
-                prevCol -= 1;
-                if (prevCol === -1) {
-                    prevCol = colIndex;
-                    break;
-                }
-            }
-
-            if (nextCol !== colIndex && prevCol !== colIndex) {
-                const distNextColBegin = nextCol - (levelData.nCols * colRatio);
-                const distPrevColEnd = (levelData.nCols * colRatio) - (prevCol + 1);
-                colIndex = distNextColBegin < distPrevColEnd ? nextCol : prevCol;
-            } else {
-                colIndex = nextCol !== colIndex ? nextCol : prevCol;
-            }
-        }
-
-        return levelData.rows[rowIndex][colIndex];
-    }
-
-    vfunc_point_began(point) {
-        const coords = this.get_point_coords(point);
-        const key = this._getKeyForCoords(coords);
-        if (!key || !key.enabled) {
-            this.set_state(Clutter.GestureState.CANCELLED);
-            return;
-        }
-
-        // If a key is already pressed down by another finger, release it
-        if (this._pressedKey) {
-            this._pressedKey.release();
-
-            if (this._keyLongPressTimeout) {
-                GLib.source_remove(this._keyLongPressTimeout);
-                this._keyLongPressTimeout = 0;
-            }
-
-            this._pressedKey = null;
-            this._currentPoint = null;
-            this._inLongPressDrag = false;
-        }
-
-        if (this._keyLongPressTimeout)
-            throw new Error('this._keyLongPressTimeout already exists');
-
-        this._keyLongPressTimeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, KEY_LONG_PRESS_TIME, () => {
-            this._inLongPressDrag = this._pressedKey.longPressBegin();
-            if (this._inLongPressDrag) {
-                this.set_state(Clutter.GestureState.RECOGNIZING);
-
-                const event = this.get_point_event(this._currentPoint);
-                this._pressedKey.longPressMoved(global.stage.get_event_actor(event));
-            }
-
-            this._keyLongPressTimeout = 0;
-            return GLib.SOURCE_REMOVE;
-        });
-
-        this._currentPoint = point;
-        this._pressedKey = key;
-        this._pressedKey.press();
-    }
-
-  //  vfunc_crossing_event(point, type, time, flags, sourceActor, relatedActor) {
-    vfunc_point_moved(point) {
-        if (point !== this._currentPoint)
-            return;
-
-        if (!this._pressedKey)
-            throw new Error('this._pressedKey not set on point moved');
-
-        if (this._inLongPressDrag)
-            return;
-
-        const coords = this.get_point_coords(point);
-        const key = this._getKeyForCoords(coords);
-        if (!key || !key.enabled || key !== this._pressedKey)
-            this.set_state(Clutter.GestureState.CANCELLED);
-    }
-
-    vfunc_point_ended(point) {
-        if (point !== this._currentPoint)
-            return;
-
-        if (!this._pressedKey)
-            throw new Error('this._pressedKey not set on point ended');
-
-        this.set_state(Clutter.GestureState.COMPLETED);
-    }
-
-    vfunc_crossing_event(point, type, time, flags, sourceActor, relatedActor) {
-        if (point !== this._currentPoint)
-            return;
-
-        if (type === Clutter.EventType.ENTER && this._inLongPressDrag)
-            this._pressedKey.longPressMoved(sourceActor);
-    }
-
-    vfunc_state_changed(oldState, newState) {
-        if (this._pressedKey && newState === Clutter.GestureState.CANCELLED)
-            this._pressedKey.cancel();
-
-        if (newState === Clutter.GestureState.COMPLETED)
-            this._pressedKey.release();
-
-        if (newState === Clutter.GestureState.COMPLETED ||
-            newState === Clutter.GestureState.CANCELLED) {
-            if (this._keyLongPressTimeout) {
-                GLib.source_remove(this._keyLongPressTimeout);
-                this._keyLongPressTimeout = 0;
-            }
-
-            this._pressedKey = null;
-            this._currentPoint = null;
-            this._inLongPressDrag = false;
-
-            // NB: this means we skip infuencing, because changing state in
-            // state_changed() is detected and then influencing is skipped
-            this.reset_state_machine();
-        }
-    }
-
-    vfunc_should_be_influenced_by(otherGesture, cancel, inhibit) {
-        // doesn't make sense to ever inhibit this one
-        return [cancel, false];
-    }
-
-    addKey(key, colIndex, rowIndex, width, height) {
-        const levelData = this._levels.get(this._currentLevel);
-
-        for (let i = rowIndex; i < rowIndex + height; i++) {
-            if (!levelData.rows[i])
-                levelData.rows[i] = [];
-
-            for (let j = colIndex; j < colIndex + width; j++)
-                levelData.rows[i][j] = key;
-        }
-
-        levelData.nRows = Math.max(levelData.nRows, rowIndex + height);
-        levelData.nCols = Math.max(levelData.nCols, colIndex + width);
-    }
-
-    setCurrentLevel(level) {
-        if (!this._levels.has(level)) {
-            this._levels.set(level, {
-                nRows: 0,
-                nCols: 0,
-                rows: [],
-            });
-        }
-
-        this._currentLevel = level;
-    }
-});
+    return gesture;
+}
 
 const Key = GObject.registerClass({
     Signals: {
@@ -1357,8 +1134,8 @@ const EmojiSelection = GObject.registerClass({
     }
 
     _createBottomRow() {
-        this._keyContainerGesture = new KeyContainerGesture();
-        this._keyContainerGesture.setCurrentLevel(0);
+        this._keyContainerGesture = createKeyContainerGesture();
+        this._keyContainerGesture.set_current_level('default');
 
         const row = new KeyContainer(this._keyContainerGesture);
         let key;
@@ -2023,7 +1800,7 @@ export const Keyboard = GObject.registerClass({
         this._modifiers.clear();
         this._modifierKeys.clear();
 
-        this._keyContainerGesture = new KeyContainerGesture();
+        this._keyContainerGesture = createKeyContainerGesture();
         layout.add_action(this._keyContainerGesture);
 
         keyboardModel.getLevels().forEach(currentLevel => {
@@ -2031,7 +1808,7 @@ export const Keyboard = GObject.registerClass({
             levelLayout.shiftKeys = [];
             levelLayout.mode = currentLevel.mode;
 
-            this._keyContainerGesture.setCurrentLevel(currentLevel.level);
+            this._keyContainerGesture.set_current_level(currentLevel.level);
 
             const rows = currentLevel.rows;
             rows.forEach(row => {
@@ -2399,7 +2176,7 @@ export const Keyboard = GObject.registerClass({
         });
         this._currentPage.show();
 
-        this._keyContainerGesture.setCurrentLevel(activeLevel);
+        this._keyContainerGesture.set_current_level(activeLevel);
 
         this._relayout();
     }
