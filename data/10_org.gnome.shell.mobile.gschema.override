@@ -1,0 +1,12 @@
+# GNOME Mobile session policy. Installed by the mobile build of gnome-shell
+# next to 00_org.gnome.shell.gschema.override and overriding it.
+
+[org.gnome.mutter:GNOME]
+# Modal dialogs are maximized on phones; attaching them to the parent
+# would only put the title bar handling in the way.
+attach-modal-dialogs=false
+
+[org.gnome.settings-daemon.plugins.power:GNOME]
+# A short press of the power button turns the screen off and on, it
+# never suspends (gsd-media-keys of the mobile gnome-settings-daemon).
+power-button-action='toggle-blank'
