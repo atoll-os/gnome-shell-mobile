@@ -46,6 +46,11 @@ export const SearchController = GObject.registerClass({
         this._activePage = null;
 
         this._searchActive = false;
+        this._destroyed = false;
+
+        this.connect('destroy', () => {
+            this._destroyed = true;
+        });
 
         this._entry = searchEntry;
         ShellEntry.addContextMenu(this._entry);
@@ -136,7 +141,10 @@ export const SearchController = GObject.registerClass({
     }
 
     vfunc_unmap() {
-        this.reset();
+        // When the overview controls are destroyed, the search entry goes
+        // first, and there is nothing left to reset anyway
+        if (!this._destroyed)
+            this.reset();
 
         super.vfunc_unmap();
     }
