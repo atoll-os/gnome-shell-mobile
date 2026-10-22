@@ -153,6 +153,11 @@ class LoginManagerSystemd extends Signals.EventEmitter {
                 logError(error, 'Failed to get session from logind');
                 return null;
             }
+
+            if (!sessionId) {
+                log('logind has no session for this process either');
+                return null;
+            }
         }
 
         log(`Will monitor session ${sessionId}`);
