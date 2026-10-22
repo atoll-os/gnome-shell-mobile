@@ -602,7 +602,7 @@ class EndSessionDialog extends ModalDialog.ModalDialog {
         let sessionId = GLib.getenv('XDG_SESSION_ID');
         if (!sessionId) {
             const currentSessionProxy = await this._loginManager.getCurrentSessionProxy();
-            sessionId = currentSessionProxy.Id;
+            sessionId = currentSessionProxy?.Id;
             log(`endSessionDialog: No XDG_SESSION_ID, fetched from logind: ${sessionId}`);
         }
 

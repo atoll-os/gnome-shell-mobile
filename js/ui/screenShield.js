@@ -150,6 +150,9 @@ export class ScreenShield extends Signals.EventEmitter {
 
     async _getLoginSession() {
         this._loginSession = await this._loginManager.getCurrentSessionProxy();
+        if (!this._loginSession)
+            return;
+
         this._loginSession.connectSignal('Lock',
             () => this.lock(false));
         this._loginSession.connectSignal('Unlock',
