@@ -654,7 +654,7 @@ export class ScreenShield extends Signals.EventEmitter {
 
         const lock = this._isGreeter
             ? true
-            : user.password_mode !== AccountsService.UserPasswordMode.NONE;
+            : user.get_password_mode() !== AccountsService.UserPasswordMode.NONE;
         this._setLocked(lock);
     }
 
