@@ -120,7 +120,7 @@ shell_tray_icon_get_property (GObject         *object,
   switch (prop_id)
     {
     case PROP_PID:
-      g_value_set_uint (value, icon->pid);
+      g_value_set_int (value, icon->pid);
       break;
 
     case PROP_TITLE:
@@ -214,9 +214,9 @@ shell_tray_icon_class_init (ShellTrayIconClass *klass)
   actor_class->get_preferred_height = shell_tray_icon_get_preferred_height;
   actor_class->allocate = shell_tray_icon_allocate;
 
-  props[PROP_PID] = g_param_spec_uint ("pid", NULL, NULL,
-                                       0, G_MAXUINT, 0,
-                                       G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+  props[PROP_PID] = g_param_spec_int ("pid", NULL, NULL,
+                                      0, G_MAXINT, 0,
+                                      G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
 
   props[PROP_TITLE] = g_param_spec_string ("title", NULL, NULL,
                                            NULL,
