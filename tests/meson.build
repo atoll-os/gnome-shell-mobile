@@ -113,6 +113,12 @@ shell_tests = [
   {
     'name': 'appGridFocusShutdown',
   },
+  {
+    'name': 'noLoginSession',
+    'env': {
+      'XDG_SESSION_ID': '',
+    },
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())
