@@ -119,6 +119,9 @@ shell_tests = [
       'XDG_SESSION_ID': '',
     },
   },
+  {
+    'name': 'trayIcon',
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())
