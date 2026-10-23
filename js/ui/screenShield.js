@@ -30,6 +30,10 @@ const DISABLE_LOCK_KEY = 'disable-lock-screen';
 
 const LOCKED_STATE_STR = 'screenShield.locked';
 
+// Apps whose windows show on top of the lock screen when they open while the
+// screen is locked: Calls opens a window of its own for incoming calls
+export const LOCK_SCREEN_OVERLAY_APP_IDS = ['org.gnome.Calls'];
+
 // ScreenShield animation time
 // - STANDARD_FADE_TIME is used when the session goes idle
 // - MANUAL_FADE_TIME is used for lowering the shield when asked by the user,
@@ -122,6 +126,10 @@ export class ScreenShield extends Signals.EventEmitter {
         this._becameActiveId = 0;
         this._lockTimeoutId = 0;
 
+        // Windows shown on top of the lock screen, and the original parents of
+        // their actors
+        this._overlayWindows = new Map();
+
         // The "long" lightbox is used for the longer (20 seconds) fade from session
         // to idle status, the "short" is used for quickly fading to black when locking
         // manually
@@ -176,11 +184,64 @@ export class ScreenShield extends Signals.EventEmitter {
         const prevIsLocked = this._isLocked;
         this._isLocked = locked;
 
-        if (prevIsLocked !== this._isLocked)
+        if (prevIsLocked !== this._isLocked) {
+            this._syncOverlayWindows();
             this.emit('locked-changed');
+        }
 
         if (this._loginSession)
             this._loginSession.SetLockedHintAsync(locked).catch(logError);
+    }
+
+    _syncOverlayWindows() {
+        if (this._isLocked) {
+            global.window_manager.connectObject('map',
+                (shellwm, actor) => this._onWindowMapped(actor), this);
+            return;
+        }
+
+        global.window_manager.disconnectObject(this);
+
+        const overlayWindowGroup = global.compositor.get_overlay_window_group();
+        for (const [window, parent] of this._overlayWindows) {
+            window.disconnectObject(this);
+
+            const actor = window.get_compositor_private();
+            if (actor?.get_parent() === overlayWindowGroup) {
+                overlayWindowGroup.remove_child(actor);
+                parent.add_child(actor);
+            }
+        }
+        this._overlayWindows.clear();
+    }
+
+    _onWindowMapped(actor) {
+        const window = actor.meta_window;
+        if (window.get_window_type() !== Meta.WindowType.NORMAL)
+            return;
+
+        // A sandboxed app can't pass itself off as another one
+        const appId = window.get_sandboxed_app_id() ?? window.get_wm_class();
+        if (!LOCK_SCREEN_OVERLAY_APP_IDS.includes(appId))
+            return;
+
+        const parent = actor.get_parent();
+        this._overlayWindows.set(window, parent);
+        parent.remove_child(actor);
+        global.compositor.get_overlay_window_group().add_child(actor);
+        window.connectObject('unmanaged',
+            () => this._onOverlayWindowUnmanaged(window), this);
+
+        Main.activateWindow(window);
+        this._wakeUpScreen();
+    }
+
+    _onOverlayWindowUnmanaged(window) {
+        window.disconnectObject(this);
+        this._overlayWindows.delete(window);
+
+        // The window took the key focus from the lock screen
+        this._dialog?.grab_key_focus();
     }
 
     _activateDialog() {
