@@ -286,6 +286,7 @@ export const LayoutManager = GObject.registerClass({
                 global.top_window_group,
                 global.compositor.get_input_panel_group(),
                 global.compositor.get_feedback_group(),
+                global.compositor.get_overlay_window_group(),
             ];
 
             for (const adoptedActor of adoptedUiGroupActors) {
@@ -327,6 +328,13 @@ export const LayoutManager = GObject.registerClass({
             }),
         });
         this.addChrome(this.screenShieldGroup);
+
+        // Windows that the screen shield shows on top of itself go into
+        // mutter's overlay window group, which stays interactive while the
+        // shield holds its grab
+        const overlayWindowGroup = global.compositor.get_overlay_window_group();
+        global.stage.remove_child(overlayWindowGroup);
+        this.uiGroup.insert_child_above(overlayWindowGroup, this.screenShieldGroup);
 
         this.panelBox = new St.BoxLayout({
             name: 'panelBox',
