@@ -122,6 +122,14 @@ shell_tests = [
   {
     'name': 'trayIcon',
   },
+  {
+    'name': 'lockScreenOverlay',
+    'env': {
+      # The shader cache used by the clients can cause writes to the test home
+      # directory during its removal by gnome-shell-test-tool
+      'MESA_SHADER_CACHE_DISABLE': '1',
+    },
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())
