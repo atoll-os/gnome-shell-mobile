@@ -3001,27 +3001,12 @@ export const AppIcon = GObject.registerClass({
         this.icon = new IconGrid.BaseIcon(app.get_name(), iconParams);
         this._iconContainer.add_child(this.icon);
 
-        /* this._dot = new St.Widget({
-            style_class: 'app-grid-running-dot',
-            layout_manager: new Clutter.BinLayout(),
-            x_expand: true,
-            y_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.END,
-        });
-        this._dot.connect('style-changed', () => this._updateDotStyle());
-        this._iconContainer.add_child(this._dot);
-*/
         this.label_actor = this.icon.label;
 
         this.connect('popup-menu', this._onKeyboardPopupMenu.bind(this));
 
         this._menu = null;
         this._menuManager = new PopupMenu.PopupMenuManager(this);
-
-        this.app.connectObject('notify::state',
-            () => this._updateRunningStyle(), this);
-        this._updateRunningStyle();
 
         const longPressGesture = new Clutter.LongPressGesture();
         longPressGesture.connect('recognize', () => this.popupMenu());
@@ -3046,18 +3031,6 @@ export const AppIcon = GObject.registerClass({
 
     _createIcon(iconSize) {
         return this.app.create_icon_texture(iconSize);
-    }
-
-    _updateDotStyle() {
-        const themeNode = this._dot.get_theme_node();
-        this._dot.translationY = themeNode.get_length('offset-y');
-    }
-
-    _updateRunningStyle() {
-        /*   if (this.app.state !== Shell.AppState.STOPPED)
-            this._dot.show();
-        else
-            this._dot.hide();*/
     }
 
     vfunc_clicked(button) {
