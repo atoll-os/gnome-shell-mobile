@@ -233,7 +233,7 @@ export const SwipeTracker = GObject.registerClass({
         const vertical = this.orientation === Clutter.Orientation.VERTICAL;
         const distance = isTouchpad
             ? vertical ? TOUCHPAD_BASE_HEIGHT : TOUCHPAD_BASE_WIDTH
-            : this._distance/* > 0 ? this._distance : global.screen_height*/; // FIXME: this shouldn't be necesssary...
+            : this._distance;
 
         this._progress += delta / distance;
 
@@ -291,7 +291,7 @@ export const SwipeTracker = GObject.registerClass({
         const vertical = this.orientation === Clutter.Orientation.VERTICAL;
         const distance = isTouchpad
             ? vertical ? TOUCHPAD_BASE_HEIGHT : TOUCHPAD_BASE_WIDTH
-            : this._distance/* > 0 ? this._distance : global.screen_height*/; // FIXME: this shouldn't be necesssary...
+            : this._distance;
 
         const endProgress = this._getEndProgress(velocity, distance, isTouchpad);
 
