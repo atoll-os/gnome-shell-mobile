@@ -426,9 +426,11 @@ export class Overview extends Signals.EventEmitter {
             this._animationInProgress = true;
         }
 
+        // The gesture can also take over an overview that is hiding, or one
+        // that the workspaces gesture showed
         delete this._shownForWorkspacesGesture;
-        this._visible = true; // FIXME: do we really need this
-        this._visibleTarget = true;// FIXME: do we really need this?
+        this._visible = true;
+        this._visibleTarget = true;
 
         this._overview.controls.overviewGestureBegin(tracker);
 
@@ -511,13 +513,12 @@ export class Overview extends Signals.EventEmitter {
     switchToActiveWorkspace(animate, onStopped, onTopWindow = null) {
         if (this._animationInProgress) {
             onStopped(true);
-            //            this._overview.controls.switchToActiveWorkspace(false, onStopped);
             return;
         }
 
         let clone = null;
         if (onTopWindow) {
-            onTopWindow._hideFromOverview = true; ;
+            onTopWindow._hideFromOverview = true;
 
             clone = new WindowPreview.WindowPreview(onTopWindow, null, null);
             clone.overlay_enabled = false;
