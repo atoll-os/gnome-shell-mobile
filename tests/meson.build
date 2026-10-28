@@ -110,6 +110,9 @@ shell_tests = [
   {
     'name': 'searchShutdown',
   },
+  {
+    'name': 'appGridFocusShutdown',
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())
