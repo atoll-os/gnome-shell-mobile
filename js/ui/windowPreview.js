@@ -127,12 +127,6 @@ export class WindowPreview extends Shell.WindowPreview {
         this._panGesture.connect('cancel', this._panCancel.bind(this));
         this.add_action(this._panGesture);
 
-  //      Main.overview._workspacesSwipeTracker.require_failure_of(this._panGesture);
-//        Main.overview._overviewSwipeTracker.require_failure_of(this._panGesture);
-
-        //      Main.overview._workspacesSwipeTracker.can_not_cancel(this._panGesture);
-        //        Main.overview._overviewSwipeTracker.can_not_cancel(this._panGesture);
-
         this.connect('destroy', this._onDestroy.bind(this));
 
         this._draggable = DND.makeDraggable(this, {
