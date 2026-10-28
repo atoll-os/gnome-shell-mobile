@@ -372,18 +372,7 @@ const WorkspaceTracker = GObject.registerClass({
                     // Windows are auto-maximized when moving to a new workspace,
                     // so we only need to maximize the window that's left on our
                     // workspace.
-                    const vert = w.can_maximize_vertically();
-                    const horiz = w.can_maximize_horizontally();
-
-                    if (vert && horiz)
-                        w.maximize(Meta.MaximizeFlags.BOTH);
-                    else if (vert) {
-                        w.maximize(Meta.MaximizeFlags.VERTICAL);
-                        w.move_frame(false, 0, 0);
-                    } else if (horiz) {
-                        w.maximize(Meta.MaximizeFlags.HORIZONTAL);
-                        w.move_frame(false, 0, 0);
-                    }
+                    this._maximizeInSingleWindowWorkspace(w);
                 }
             }
 
@@ -522,6 +511,47 @@ const WorkspaceTracker = GObject.registerClass({
         return false;
     }
 
+    _isDialog(window) {
+        return window.window_type === Meta.WindowType.DIALOG ||
+            window.window_type === Meta.WindowType.MODAL_DIALOG;
+    }
+
+    // Single-window workspaces show their windows maximized as far as they
+    // can be. Dialogs stay dialogs as long as they fit the work area;
+    // otherwise they get maximized in the directions they don't fit in, which
+    // also shrinks the dialogs of clients that ignore the configure bounds,
+    // like GTK 3 ones.
+    _maximizeInSingleWindowWorkspace(window) {
+        if (this._isDialog(window)) {
+            if (!window.resizeable)
+                return;
+
+            const frameRect = window.get_frame_rect();
+            const workArea = window.get_work_area_current_monitor();
+            let flags = 0;
+            if (frameRect.width > workArea.width && !window.maximized_horizontally)
+                flags |= Meta.MaximizeFlags.HORIZONTAL;
+            if (frameRect.height > workArea.height && !window.maximized_vertically)
+                flags |= Meta.MaximizeFlags.VERTICAL;
+            if (flags)
+                window.set_maximize_flags(flags);
+            return;
+        }
+
+        const vert = window.can_maximize_vertically();
+        const horiz = window.can_maximize_horizontally();
+
+        if (vert && horiz) {
+            window.set_maximize_flags(Meta.MaximizeFlags.BOTH);
+        } else if (vert) {
+            window.set_maximize_flags(Meta.MaximizeFlags.VERTICAL);
+            window.move_frame(false, 0, 0);
+        } else if (horiz) {
+            window.set_maximize_flags(Meta.MaximizeFlags.HORIZONTAL);
+            window.move_frame(false, 0, 0);
+        }
+    }
+
     _maybeMoveToOwnWorkspace(window) {
         if (this._windowData.get(window).shouldHaveOwnWorkspace) {
             const windowWorkspace = window.get_workspace();
@@ -653,22 +683,14 @@ const WorkspaceTracker = GObject.registerClass({
                     window.connect('size-changed', () => {
                         this._maybeAnimateOutStartupOverlay(window);
 
-                        if (this._useSingleWindowWorkspaces)
+                        if (this._useSingleWindowWorkspaces) {
+                            if (this._isDialog(window))
+                                this._maximizeInSingleWindowWorkspace(window);
                             window.set_can_grab(this._windowShouldBeGrabbable(window));
-                    }),
-                    window.connect('can-maximize-changed', (w) => {
-                        const vert = window.can_maximize_vertically();
-                        const horiz = window.can_maximize_horizontally();
-
-                        if (vert && horiz)
-                            window.maximize(Meta.MaximizeFlags.BOTH);
-                        else if (vert) {
-                            window.maximize(Meta.MaximizeFlags.VERTICAL);
-                            window.move_frame(false, 0, 0);
-                        } else if (horiz) {
-                            window.maximize(Meta.MaximizeFlags.HORIZONTAL);
-                            window.move_frame(false, 0, 0);
                         }
+                    }),
+                    window.connect('can-maximize-changed', () => {
+                        this._maximizeInSingleWindowWorkspace(window);
                     }),
                     window.connect('unmanaged', () => {
                         this._windowData.delete(window);
@@ -735,18 +757,7 @@ const WorkspaceTracker = GObject.registerClass({
             if (this._maybeMoveToOwnWorkspace(window))
                 return; // let the other workspaces 'window-added' handler take over
 
-            const vert = window.can_maximize_vertically();
-            const horiz = window.can_maximize_horizontally();
-
-            if (vert && horiz) {
-                window.set_maximize_flags(Meta.MaximizeFlags.BOTH);
-            } else if (vert) {
-                window.set_maximize_flags(Meta.MaximizeFlags.VERTICAL);
-                window.move_frame(false, 0, 0);
-            } else if (horiz) {
-                window.maximize(Meta.MaximizeFlags.HORIZONTAL);
-                window.move_frame(false, 0, 0);
-            }
+            this._maximizeInSingleWindowWorkspace(window);
 
             // The app opening overlay waits for the window that opened the
             // workspace, not for its dialogs
