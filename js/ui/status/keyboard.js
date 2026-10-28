@@ -1041,8 +1041,6 @@ class InputSourceIndicator extends PanelMenu.Button {
             return;
         }
 
-        // this.show();
-
         this._buildPropSection(newSource.properties);
 
         this._setSourceAsActive(newSource);
