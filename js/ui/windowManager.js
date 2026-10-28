@@ -554,6 +554,9 @@ const WorkspaceTracker = GObject.registerClass({
     }
 
     _maybeAnimateOutStartupOverlay(window) {
+        if (!this._windowData.get(window)?.shouldHaveOwnWorkspace)
+            return;
+
         const workspace = window.get_workspace();
         const frameRect = window.get_frame_rect();
         const workArea = window.get_work_area_current_monitor();
@@ -678,8 +681,10 @@ const WorkspaceTracker = GObject.registerClass({
                         delete ws._waitForWindowToShow;
 
                         if (ws._waitForWindowToMaximize) {
+                            // Another window of the workspace already started
+                            // the wait
                             if (ws._animateOutTimeoutId)
-                                throw new Error();
+                                return;
 
                             // If we're still waiting for maximize, give window
                             // 5s to change size after showing.
@@ -743,31 +748,35 @@ const WorkspaceTracker = GObject.registerClass({
                 window.move_frame(false, 0, 0);
             }
 
-            const frameRect = window.get_frame_rect();
-            const workArea = window.get_work_area_current_monitor();
-            const rectGood = frameRect.width === workArea.width && frameRect.height === workArea.height;
-            const shouldWaitForSizeChange = window.maximized_vertically && window.maximized_horizontally && !rectGood;
+            // The app opening overlay waits for the window that opened the
+            // workspace, not for its dialogs
+            if (windowData.shouldHaveOwnWorkspace) {
+                const frameRect = window.get_frame_rect();
+                const workArea = window.get_work_area_current_monitor();
+                const rectGood = frameRect.width === workArea.width && frameRect.height === workArea.height;
+                const shouldWaitForSizeChange = window.maximized_vertically && window.maximized_horizontally && !rectGood;
 
-            const isWayland = window.toString().includes("MetaWindowWayland");
-            if (isWayland && (!window.get_compositor_private() || !window.get_compositor_private().visible))
-                workspace._waitForWindowToShow = true;
+                const isWayland = window.toString().includes("MetaWindowWayland");
+                if (isWayland && (!window.get_compositor_private() || !window.get_compositor_private().visible))
+                    workspace._waitForWindowToShow = true;
 
-            if (shouldWaitForSizeChange) {
-                workspace._waitForWindowToMaximize = true;
+                if (shouldWaitForSizeChange) {
+                    workspace._waitForWindowToMaximize = true;
 
-                if (!workspace._waitForWindowToShow) {
-                    workspace._animateOutTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 5000, () => {
-                        delete workspace._waitForWindowToMaximize;
-                        delete workspace._animateOutTimeoutId;
-                        this._animateOutStartupOverlay(workspace);
-                        return GLib.SOURCE_REMOVE;
-                    });
-                }
-            } else {
-                if (!workspace._waitForWindowToShow) {
-                    this._animateOutStartupOverlay(workspace);
+                    if (!workspace._waitForWindowToShow) {
+                        workspace._animateOutTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 5000, () => {
+                            delete workspace._waitForWindowToMaximize;
+                            delete workspace._animateOutTimeoutId;
+                            this._animateOutStartupOverlay(workspace);
+                            return GLib.SOURCE_REMOVE;
+                        });
+                    }
                 } else {
-                    // we'll wait for the "shown" signal and then animate out
+                    if (!workspace._waitForWindowToShow) {
+                        this._animateOutStartupOverlay(workspace);
+                    } else {
+                        // we'll wait for the "shown" signal and then animate out
+                    }
                 }
             }
 
