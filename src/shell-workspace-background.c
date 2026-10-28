@@ -66,31 +66,10 @@ shell_workspace_background_get_preferred_width (ClutterActor *actor,
                                                  float                *natural_width_p)
 {
   ShellWorkspaceBackground *self = SHELL_WORKSPACE_BACKGROUND (actor);
-  float work_area_aspect_ratio, width_preserving_aspect_ratio;
 
-//  if (for_height == -1)
-    {
-      *min_width_p = 0;
-      *natural_width_p = self->work_area.width;
-      return;
-    }
-
-  if (self->bottom_panel)
-    {
-      float bottom_panel_height;
-
-      clutter_actor_get_preferred_height (self->bottom_panel, -1, NULL, &bottom_panel_height);
-      work_area_aspect_ratio = (float) self->work_area.width / ((float) self->work_area.height + bottom_panel_height);
-    }
-  else
-    {
-      work_area_aspect_ratio = (float) self->work_area.width / (float) self->work_area.height;
-    }
-
-  width_preserving_aspect_ratio = for_height * work_area_aspect_ratio;
-
+  /* The background is as wide as the work area at any height */
   *min_width_p = 0;
-  *natural_width_p = width_preserving_aspect_ratio;
+  *natural_width_p = self->work_area.width;
 }
 
 static void
@@ -100,36 +79,28 @@ shell_workspace_background_get_preferred_height (ClutterActor *actor,
                                                   float                *natural_height_p)
 {
   ShellWorkspaceBackground *self = SHELL_WORKSPACE_BACKGROUND (actor);
-  float work_area_aspect_ratio, height_preserving_aspect_ratio;
+
+  *min_height_p = 0;
 
   if (self->bottom_panel)
     {
       float bottom_panel_height;
-      clutter_actor_get_preferred_height (self->bottom_panel, -1, NULL, &bottom_panel_height);
 
- //     if (for_width == -1)
-        {
-          *min_height_p = 0;
-          *natural_height_p = (float) self->work_area.height + bottom_panel_height;
-          return;
-        }
-      work_area_aspect_ratio = (float) self->work_area.width / ((float) self->work_area.height+ bottom_panel_height);
+      /* The work area and the bottom panel below it, at any width */
+      clutter_actor_get_preferred_height (self->bottom_panel, -1, NULL, &bottom_panel_height);
+      *natural_height_p = (float) self->work_area.height + bottom_panel_height;
+    }
+  else if (for_width == -1)
+    {
+      *natural_height_p = (float) self->work_area.height;
     }
   else
     {
-      if (for_width == -1)
-        {
-          *min_height_p = 0;
-          *natural_height_p = (float) self->work_area.height;
-          return;
-        }
-      work_area_aspect_ratio = (float) self->work_area.width / (float) self->work_area.height;
+      float work_area_aspect_ratio =
+        (float) self->work_area.width / (float) self->work_area.height;
+
+      *natural_height_p = for_width / work_area_aspect_ratio;
     }
-
-  height_preserving_aspect_ratio = for_width / work_area_aspect_ratio;
-
-  *min_height_p = 0;
-  *natural_height_p = height_preserving_aspect_ratio;
 }
 
 static void

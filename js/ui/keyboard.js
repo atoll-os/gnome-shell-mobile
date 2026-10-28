@@ -2079,21 +2079,6 @@ export const Keyboard = GObject.registerClass({
         return [minH, natH > maxHeight ? maxHeight : natH];
     }
 
-    /*
-    vfunc_allocate(box) {
-        const monitor = Main.layoutManager.keyboardMonitor;
-
-        if (monitor) {
-            const maxHeight = Main.layoutManager.size_class === SizeClass.XSMALL
-                ? monitor.height * 0.55 : monitor.height * 0.33;
-
-            if (box.get_height() > maxHeight)
-                box.y1 = box.y2 - maxHeight;
-        }
-
-        super.vfunc_allocate(box);
-    }
-*/
     _relayout() {
         let [nCols, nRows] = this._currentPage.getRatio();
 

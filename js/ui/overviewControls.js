@@ -317,25 +317,7 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
                 appDisplayBox = initialBox.interpolate(finalBox, transitionParams.progress);
             }
 
-            /*     this._appDisplay.save_easing_state();
-            this._appDisplay.set_easing_duration(500);
-            this._appDisplay.set_easing_mode(Clutter.AnimationMode.LINEAR);
-
-            this._appDisplay._grid.save_easing_state();
-            //this._appDisplay._grid.background_color = Clutter.color_from_string("red")[1]
-            this._appDisplay._grid.set_easing_duration(500);
-            this._appDisplay._grid.set_easing_mode(Clutter.AnimationMode.LINEAR);
-
-            this._appDisplay._pageIndicators.save_easing_state();
-            //this._appDisplay._grid.background_color = Clutter.color_from_string("red")[1]
-            this._appDisplay._pageIndicators.set_easing_duration(500);
-            this._appDisplay._pageIndicators.set_easing_mode(Clutter.AnimationMode.LINEAR);
-*/
             this._appDisplay.allocate(appDisplayBox);
-            /*          this._appDisplay._pageIndicators.restore_easing_state();
-            this._appDisplay._grid.restore_easing_state();
-            this._appDisplay.restore_easing_state();
-*/
         }
 
         // Search
@@ -582,7 +564,6 @@ class ControlsManager extends St.Widget {
 
         Main.wm.workspaceTracker.connect('notify::zero-open-windows', () =>
             this._emptyStateMaybeChanged(true));
-        // this._searchEntry.connect('notify::text', this._emptyStateMaybeChanged.bind(this));
 
         Main.wm.addKeybinding(
             'toggle-application-view',

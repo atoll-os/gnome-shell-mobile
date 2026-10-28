@@ -377,10 +377,6 @@ class UnalignedLayoutStrategy extends LayoutStrategy {
                 else
                     cloneY = rowY + rowHeight - cellHeight;
 
-                // Align with the pixel grid to prevent blurry windows at scale = 1
-                //   cloneX = Math.floor(cloneX);
-                //   cloneY = Math.floor(cloneY);
-
                 slots.push([cloneX, cloneY, cloneWidth, cloneHeight, window]);
                 x += cellWidth + this._columnSpacing;
             }
@@ -574,15 +570,7 @@ export const WorkspaceLayout = GObject.registerClass({
     }
 
     _getAdjustedWorkarea(_container) {
-        const workarea = this._workarea.copy();
-        /*
-        if (container instanceof St.Widget) {
-            const themeNode = container.get_theme_node();
-            workarea.width -= themeNode.get_horizontal_padding();
-            workarea.height -= themeNode.get_vertical_padding();
-        }
-*/
-        return workarea;
+        return this._workarea.copy();
     }
 
     _syncWorkareaTracking() {
@@ -1486,7 +1474,6 @@ class Workspace extends St.Widget {
     }
 
     _windowAdded(metaWorkspace, metaWin) {
-        //        if (!Main.overview.closing)
         this._doAddWindow(metaWin);
     }
 
@@ -1529,8 +1516,6 @@ class Workspace extends St.Widget {
     }
 
     prepareToLeaveOverview() {
-        //  this._clearSkipTaskbarSignals();
-
         for (let i = 0; i < this._windows.length; i++)
             this._windows[i].remove_all_transitions();
 

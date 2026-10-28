@@ -936,23 +936,12 @@ const WorkspaceTracker = GObject.registerClass({
             } else {
                 if (window._content && !Main.overview.visible) {
                     const actorClone = new St.Widget({content: window._content});
-                    //        actorClone.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);
                     actorClone.set_position(window._rect.x, window._rect.y);
                     actorClone.set_size(window._rect.width, window._rect.height);
                     actorClone.set_pivot_point(0.5, 0.5);
 
                     Main.uiGroup.add_child(actorClone);
                     Main.uiGroup.set_child_above_sibling(actorClone, Main.layoutManager.overviewGroup);
-                    /*   actorClone.ease({
-                        scale_x: 0.8,
-                        scale_y: 0.8,
-                        duration: 200,
-                        mode: Clutter.AnimationMode.EASE_IN_QUAD,
-                        onStopped: () => {
-                            actorClone.destroy();
-                        },
-                    });
-            */
                     actorClone.ease({
                         delay: 0,
                         opacity: 0,
@@ -1081,32 +1070,6 @@ const WorkspaceTracker = GObject.registerClass({
          */
 
         const sequences = Shell.WindowTracker.get_default().get_startup_sequences();
-        /*     const workspacesStartingUp = [];
-        for (const sequence of sequences) {
-            if (sequence.get_completed())
-                continue;
-
-            const wsIndex = sequence.get_workspace();
-            if (wsIndex >= 0 && wsIndex < this._workspaces.length)
-                workspacesStartingUp[wsIndex] = true;
-        }
-
-        this._workspaces.slice().forEach((workspace, i) => {
-            const wasStartingUp = workspace._appStartingUp;
-
-            if (workspacesStartingUp[i]) {
-                if (workspace._newTilingWorkspaceTimeoutId) {
-                    GLib.source_remove(workspace._newTilingWorkspaceTimeoutId);
-                    delete workspace._newTilingWorkspaceTimeoutId;
-                }
-
-                workspace._appStartingUp = true;
-            } else if (wasStartingUp) {
-                delete workspace._appStartingUp;
-                this._maybeRemoveWorkspace(workspace);
-            }
-        });
-*/
 
         this._workspaces.slice().forEach((workspace, i) => {
             let isStartingUp = false;
