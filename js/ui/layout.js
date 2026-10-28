@@ -294,7 +294,8 @@ export const LayoutManager = GObject.registerClass({
             ];
 
             for (const adoptedActor of adoptedUiGroupActors) {
-                this.uiGroup.remove_child(adoptedActor);
+                // The screen shield takes the overlay window group out of uiGroup
+                adoptedActor.get_parent().remove_child(adoptedActor);
                 global.stage.add_child(adoptedActor);
             }
 
