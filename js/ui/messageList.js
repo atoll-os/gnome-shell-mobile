@@ -794,7 +794,6 @@ export class Message extends St.Button {
         this._gestureWasStarted = true;
 
         this.remove_transition('translation-y');
-        // this.remove_transition('opacity');
 
         this._panHeight = this.get_transformed_extents().size.height;
     }
