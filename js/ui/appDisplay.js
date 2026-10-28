@@ -1002,8 +1002,6 @@ var BaseAppView = GObject.registerClass({
             source.opacity = 0;
         } else {
             // icon from somebody else, create real pl
-            //   log(this + " BEGAN DRAG WITH FOREIGN ICON, creating placeholder");
-
             const pl = this._createPlaceholder(source);
 
             this._addItem(pl, this._grid.currentPage, -1);
@@ -1059,8 +1057,6 @@ var BaseAppView = GObject.registerClass({
     }
 
     _itemDraggedOut(_item) {
-        //     log("removed item belonged to us, saving the current layout");
-
         this._saveCurrentLayout();
         this.emit('view-loaded');
     }
@@ -1085,8 +1081,6 @@ var BaseAppView = GObject.registerClass({
             // we still have a placeholder, which means we didn't accept the drag ---> the item is gone
             this._removeItem(pl);
 
-            // this._grid.layout_manager.resetOverflowRelocations();
-
             if (source === pl)
                 this._itemDraggedOut(source);
 
@@ -1106,8 +1100,6 @@ var BaseAppView = GObject.registerClass({
         this._resetDragPageSwitch();
 
         this._appGridLayout.hidePageIndicators();
-
-        //    log(this + " _onDragEnd, n placeholders " + this._placeholders.size);
 
         this._clearPlaceholders(source, target);
 
@@ -1178,11 +1170,9 @@ var BaseAppView = GObject.registerClass({
             this._removeDelayedMove();
         }
 
-        //    this._grid.layout_manager.storeRelocations();
         pl.undoScaleAndFade();
         this._placeholders.delete(source); // this magically makes the placeholder a "normal" icon
 
-        //   log("now saving the current layout");
         this._saveCurrentLayout();
         this.emit('view-loaded');
 
@@ -1557,8 +1547,6 @@ export class AppDisplay extends BaseAppView {
         });
 
         Shell.AppSystem.get_default().connectObject('installed-changed', () => {
-            //            Main.queueDeferredWork(this._redisplayWorkId);
-
             if (this._dragMonitor) {
                 this._redisplayAfterDrag = true;
                 return;
@@ -1887,8 +1875,6 @@ export class AppDisplay extends BaseAppView {
             folderItem.destroy();
             return false;
         }
-
-        // FIXME: might be even cooler to just call acceptDrop on the new view here
 
         this._removeItem(appItem);
         appItem.destroy();
