@@ -994,9 +994,7 @@ class ProviderInfo extends St.Button {
         this._moreLabel = new St.Label({x_align: Clutter.ActorAlign.START});
 
         detailsBox.add_child(nameLabel);
-        // detailsBox.add_child(this._moreLabel);
 
-        // this._content.add_child(icon);
         this._content.add_child(detailsBox);
     }
 
