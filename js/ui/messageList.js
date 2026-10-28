@@ -1113,7 +1113,7 @@ export const NotificationMessageGroup = GObject.registerClass({
         source.connectObject(
             'notification-added', (_, notification) => this._addNotification(notification),
             'notification-removed', (_, notification) => this._removeNotification(notification),
-            'destroy', () => source.policy.disconnect(policyChangedId), // FIXME: hmm, why isn't there more stuff done on this signal, this object seems to per-source, so in theory the whole object should go away?
+            'destroy', () => source.policy.disconnect(policyChangedId),
             this);
 
         this._closeGesture = new Clutter.PanGesture({
