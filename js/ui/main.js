@@ -215,6 +215,26 @@ async function _initializeUI() {
 
     new AnimationsSettings();
 
+    // Block shutdown until the session history file has been written. The
+    // nested main loop for that dispatches whatever arrives meanwhile, so this
+    // is connected before the layout manager connects its shutdown handler,
+    // which destroys uiGroup, to run while the actors still exist.
+    global.connect('shutdown', () => {
+        if (!timeLimitsManager)
+            return;
+
+        const loop = new GLib.MainLoop(null, false);
+        const source = GLib.idle_source_new();
+        source.set_callback(() => {
+            timeLimitsManager.shutdown()
+                .catch(e => console.warn(`Failed to stop time limits manager: ${e.message}`))
+                .finally(() => loop.quit());
+            return GLib.SOURCE_REMOVE;
+        });
+        source.attach(loop.get_context());
+        loop.run();
+    });
+
     // Setup the stage hierarchy early
     layoutManager = new Layout.LayoutManager();
 
@@ -262,20 +282,6 @@ async function _initializeUI() {
     screenTimeDBus = new ShellDBus.ScreenTimeDBus(breakManager);
     breakManagerDispatcher = new BreakManager.BreakDispatcher(breakManager);
     timeLimitsDispatcher = new TimeLimitsManager.TimeLimitsDispatcher(timeLimitsManager);
-
-    global.connect('shutdown', () => {
-        // Block shutdown until the session history file has been written
-        const loop = new GLib.MainLoop(null, false);
-        const source = GLib.idle_source_new();
-        source.set_callback(() => {
-            timeLimitsManager.shutdown()
-                .catch(e => console.warn(`Failed to stop time limits manager: ${e.message}`))
-                .finally(() => loop.quit());
-            return GLib.SOURCE_REMOVE;
-        });
-        source.attach(loop.get_context());
-        loop.run();
-    });
 
     layoutManager.init();
     overview.init();

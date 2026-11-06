@@ -95,6 +95,9 @@ shell_tests = [
     'name': 'multiMonitor',
   },
   {
+    'name': 'signalsDuringShutdown',
+  },
+  {
     'name': 'uiGroupSize',
   },
   {
