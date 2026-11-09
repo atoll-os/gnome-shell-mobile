@@ -403,12 +403,10 @@ const WorkspaceTracker = GObject.registerClass({
     }
 
     _workspaceHasOwnWindows(workspace) {
-        for (const w of workspace.list_windows()) {
-            if (!w.on_all_workspaces)
-                return true;
-        }
-
-        return false;
+        /* This also counts unmanaging windows that are no longer exposed
+         * to the compositor UI, so the workspace is only considered empty
+         * once every window has really been detached. */
+        return workspace.has_own_windows();
     }
 
     _moveWindowToNewWorkspace(window, workspaceIndex) {
@@ -430,6 +428,9 @@ const WorkspaceTracker = GObject.registerClass({
         const workspaceManager = global.workspace_manager;
 
         if (this._updatesBlocked)
+            return;
+
+        if (!this._workspaces.includes(workspace))
             return;
 
         if (workspace._startupSequenceTimeoutId)
@@ -472,6 +473,24 @@ const WorkspaceTracker = GObject.registerClass({
 
             workspaceManager.remove_workspace(workspace, global.get_current_time());
         }
+    }
+
+    _scheduleWorkspaceRemoval(workspace) {
+        if (workspace._removeWorkspaceId)
+            return;
+
+        /* Removing a workspace mutates the workspace manager and emits
+         * signals; doing that from inside Mutter's window-removed signal
+         * would run while the workspace removal is still in progress.
+         * Defer it to an idle callback so the signal emission has
+         * completed. The window-removed signal is emitted after the window
+         * was detached from the workspace, so the workspace is genuinely
+         * empty by the time this runs. */
+        workspace._removeWorkspaceId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            delete workspace._removeWorkspaceId;
+            this._maybeRemoveWorkspace(workspace);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _windowShouldHaveOwnWorkspace(window) {
@@ -611,6 +630,23 @@ const WorkspaceTracker = GObject.registerClass({
 
     _windowAddedToWorkspace(workspace, window) {
         if (!window.get_compositor_private()) {
+            if (!window.exposed) {
+                /* Some Wayland windows are never mapped; wait for the
+                 * exposed property instead of polling every frame. */
+                const id = window.connect('notify::exposed', () => {
+                    if (!window.exposed)
+                        return;
+
+                    window.disconnect(id);
+
+                    if (!this._workspaces.includes(workspace))
+                        return;
+
+                    this._windowAddedToWorkspace(workspace, window);
+                });
+                return;
+            }
+
             /* Give newly opened windows some time to sort things out. If we
              * passed a specific workspace the window should open on, it only
              * gets moved to this workspace after 'window-added' got emitted, we
@@ -867,7 +903,7 @@ const WorkspaceTracker = GObject.registerClass({
                     });
                 }
 
-                this._maybeRemoveWorkspace(workspace);
+                this._scheduleWorkspaceRemoval(workspace);
             }
         }
     }
@@ -948,6 +984,11 @@ const WorkspaceTracker = GObject.registerClass({
 
         if (this._workspaces[index]._appOpeningOverlay)
             throw new Error();
+
+        if (this._workspaces[index]._removeWorkspaceId) {
+            GLib.source_remove(this._workspaces[index]._removeWorkspaceId);
+            delete this._workspaces[index]._removeWorkspaceId;
+        }
 
         this._workspaces.splice(index, 1);
     }
