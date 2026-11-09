@@ -264,6 +264,7 @@ export const WorkspaceThumbnail = GObject.registerClass({
         this.setPorthole(workArea.x, workArea.y, workArea.width, workArea.height);
 
         const windows = metaWorkspace.list_windows()
+            .filter(win => win.exposed)
             .map(win => win.get_compositor_private());
 
         // Create clones for windows that should be visible in the Overview
@@ -285,6 +286,9 @@ export const WorkspaceThumbnail = GObject.registerClass({
         global.display.connectObject(
             'window-entered-monitor', this._windowEnteredMonitor.bind(this),
             'window-left-monitor', this._windowLeftMonitor.bind(this), this);
+        global.compositor.connectObject(
+            'window-added', this._compositorWindowAdded.bind(this),
+            'window-removed', this._compositorWindowRemoved.bind(this), this);
 
         this.state = ThumbnailState.NORMAL;
         this._slidePosition = 0; // Fully slid in
@@ -350,7 +354,7 @@ export const WorkspaceThumbnail = GObject.registerClass({
     }
 
     _doAddWindow(metaWin) {
-        if (this._removed)
+        if (this._removed || !metaWin.exposed)
             return;
 
         const win = metaWin.get_compositor_private();
@@ -403,6 +407,15 @@ export const WorkspaceThumbnail = GObject.registerClass({
 
     _windowAdded(metaWorkspace, metaWin) {
         this._doAddWindow(metaWin);
+    }
+
+    _compositorWindowAdded(_compositor, metaWin) {
+        if (metaWin.exposed && metaWin.get_workspace() === this.metaWorkspace)
+            this._doAddWindow(metaWin);
+    }
+
+    _compositorWindowRemoved(_compositor, metaWin) {
+        this._windowRemoved(null, metaWin);
     }
 
     _windowRemoved(metaWorkspace, metaWin) {

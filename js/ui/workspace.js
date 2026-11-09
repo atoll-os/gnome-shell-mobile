@@ -1103,6 +1103,10 @@ class Workspace extends St.Widget {
             'window-entered-monitor', this._windowEnteredMonitor.bind(this), GObject.ConnectFlags.AFTER,
             'window-left-monitor', this._windowLeftMonitor.bind(this), GObject.ConnectFlags.AFTER,
             this);
+        global.compositor.connectObject(
+            'window-added', this._compositorWindowAdded.bind(this),
+            'window-removed', this._compositorWindowRemoved.bind(this),
+            this);
 
         // Create clones for windows that should be
         // visible in the Overview
@@ -1184,6 +1188,9 @@ class Workspace extends St.Widget {
     }
 
     _doAddWindow(metaWin) {
+        if (!metaWin.exposed)
+            return;
+
         const win = metaWin.get_compositor_private();
 
         if (!win) {
@@ -1255,6 +1262,15 @@ class Workspace extends St.Widget {
     _windowAdded(metaWorkspace, metaWin) {
         if (!Main.overview.closing)
             this._doAddWindow(metaWin);
+    }
+
+    _compositorWindowAdded(_compositor, metaWin) {
+        if (metaWin.exposed && metaWin.get_workspace() === this.metaWorkspace)
+            this._doAddWindow(metaWin);
+    }
+
+    _compositorWindowRemoved(_compositor, metaWin) {
+        this._doRemoveWindow(metaWin);
     }
 
     _windowRemoved(metaWorkspace, metaWin) {

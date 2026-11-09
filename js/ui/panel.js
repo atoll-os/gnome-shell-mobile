@@ -770,7 +770,8 @@ export class Panel extends St.Widget {
 
     _getDraggableWindowForPosition(stageX) {
         const workspaceManager = global.workspace_manager;
-        const windows = workspaceManager.get_active_workspace().list_windows();
+        const windows = workspaceManager.get_active_workspace()
+            .list_windows().filter(w => w.exposed);
         const allWindowsByStacking =
             global.display.sort_windows_by_stacking(windows).reverse();
 
