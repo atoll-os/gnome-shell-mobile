@@ -30,8 +30,9 @@ if [ "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ]; then
   else
     echo \ not found
 
+    target_remote=${CI_MERGE_REQUEST_PROJECT_URL//gnome-shell/mutter}
     echo -n Looking for $CI_MERGE_REQUEST_TARGET_BRANCH_NAME instead ...
-    if fetch origin $CI_MERGE_REQUEST_TARGET_BRANCH_NAME; then
+    if fetch $target_remote $CI_MERGE_REQUEST_TARGET_BRANCH_NAME; then
       echo \ found
       mutter_target=FETCH_HEAD
     else
