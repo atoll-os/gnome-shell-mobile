@@ -885,7 +885,28 @@ class NotificationMessage extends Message {
     }
 
     vfunc_clicked() {
-        this.notification?.activate();
+        const {notification} = this;
+        if (notification)
+            this._activateWhenUnlocked(notification, () => notification.activate());
+    }
+
+    // On the lock screen, a notification is opened, or its action run, only
+    // once the user unlocked, if it is still there then
+    _activateWhenUnlocked(notification, activate) {
+        if (!Main.sessionMode.isLocked) {
+            activate();
+            return;
+        }
+
+        let destroyed = false;
+        const destroyId = notification.connect('destroy', () => (destroyed = true));
+        Main.messageTray.activateWhenUnlocked(() => {
+            if (destroyed)
+                return;
+
+            notification.disconnect(destroyId);
+            activate();
+        });
     }
 
     canClose() {
@@ -915,7 +936,11 @@ class NotificationMessage extends Message {
             label: action.label,
         });
 
-        button.connect('clicked', () => action.activate());
+        button.connect('clicked', () => {
+            const {notification} = this;
+            if (notification)
+                this._activateWhenUnlocked(notification, () => action.activate());
+        });
 
         this._actions.set(action, button);
         this._buttonBox.add_child(button);

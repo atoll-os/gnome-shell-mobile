@@ -704,6 +704,7 @@ export class MessageTray extends St.Widget {
         'queue-changed': {},
         'source-added': {param_types: [Source.$gtype]},
         'source-removed': {param_types: [Source.$gtype]},
+        'activate-when-unlocked': {param_types: [GObject.TYPE_JSOBJECT]},
     };
 
     static {
@@ -868,6 +869,16 @@ export class MessageTray extends St.Widget {
 
     contains(source) {
         return this._sources.has(source);
+    }
+
+    /**
+     * Asks the lock screen to run a callback once the user unlocked, such as
+     * opening a notification tapped on it
+     *
+     * @param {Function} callback - what to run after unlocking
+     */
+    activateWhenUnlocked(callback) {
+        this.emit('activate-when-unlocked', callback);
     }
 
     add(source) {

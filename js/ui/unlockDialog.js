@@ -131,6 +131,8 @@ export const UnlockDialog = GObject.registerClass({
     Signals: {
         'wake-up-screen': {},
         'show-emergency-calls': {},
+        'clock-shown': {},
+        'activate-when-unlocked': {param_types: [GObject.TYPE_JSOBJECT]},
     },
 }, class UnlockDialog extends St.Widget {
     _init(parentActor) {
@@ -237,7 +239,10 @@ export const UnlockDialog = GObject.registerClass({
                     this._maybeWakeUpScreenForSource(notificationSource),
                 'destroy', () => source.policy.disconnect(policyChangedId),
                 this);
-        }, this);
+        },
+        'activate-when-unlocked', (tray, callback) =>
+            this.emit('activate-when-unlocked', callback),
+        this);
 
         this._swipeUpHint = new UnlockDialogSwipeHint();
 
@@ -598,6 +603,7 @@ export const UnlockDialog = GObject.registerClass({
             return;
 
         this._activePage = this._clockNotificationsBox;
+        this.emit('clock-shown');
 
         this._clickGesture.enabled = true;
 

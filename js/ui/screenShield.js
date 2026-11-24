@@ -129,6 +129,7 @@ export class ScreenShield extends Signals.EventEmitter {
         this._isGreeter = false;
         this._isActive = false;
         this._isLocked = false;
+        this._afterUnlock = null;
         this._inUnlockAnimation = false;
         this._inhibited = false;
         this._activationTime = 0;
@@ -601,6 +602,11 @@ export class ScreenShield extends Signals.EventEmitter {
 
             this._wakeUpScreenId = this._dialog.connect(
                 'wake-up-screen', this._wakeUpScreen.bind(this));
+
+            // Back on the clock, the user changed their mind
+            this._dialog.connect('clock-shown', () => (this._afterUnlock = null));
+            this._dialog.connect('activate-when-unlocked',
+                (dialog, callback) => this.runAfterUnlock(callback));
         }
 
         this._dialog.allowCancel = allowCancel;
@@ -813,6 +819,30 @@ export class ScreenShield extends Signals.EventEmitter {
         this._setActive(false);
         this._setLocked(false);
         global.set_runtime_state(LOCKED_STATE_STR, null);
+
+        const afterUnlock = this._afterUnlock;
+        this._afterUnlock = null;
+        afterUnlock?.();
+    }
+
+    /**
+     * Runs a callback once the user unlocked the screen, such as opening a
+     * notification tapped on the lock screen; asks for the authentication
+     * right away. The request is dropped when the lock screen goes back to
+     * the clock, or replaced by the next one.
+     *
+     * @param {Function} callback - what to run after unlocking
+     */
+    runAfterUnlock(callback) {
+        this._afterUnlock = callback;
+
+        if (!this._isLocked) {
+            this.deactivate(true);
+            return;
+        }
+
+        this._ensureUnlockDialog(true);
+        this._dialog.activate();
     }
 
     activate(animate) {
