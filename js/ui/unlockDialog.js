@@ -693,6 +693,12 @@ export const UnlockDialog = GObject.registerClass({
         this._showClock();
     }
 
+    // The screen shield cancels the dialog when the session goes idle: go
+    // back to the clock, as Escape does, without cancelling the auth prompt
+    cancel() {
+        this._showClock();
+    }
+
     cancelUnlock() {
         this._showClock();
     }
