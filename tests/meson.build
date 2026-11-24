@@ -130,6 +130,9 @@ shell_tests = [
       'MESA_SHADER_CACHE_DISABLE': '1',
     },
   },
+  {
+    'name': 'lockTwice',
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())
