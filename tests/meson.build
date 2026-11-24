@@ -148,6 +148,10 @@ shell_tests = [
   {
     'name': 'flashlightToggle',
   },
+  {
+    'name': 'quickSettingsPanelClone',
+    'options': ['--hotplug'],
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())

@@ -745,6 +745,28 @@ const QuickSettingsLayout = GObject.registerClass({
     }
 });
 
+// Lays out clones of the top bar's boxes where and as large as the top bar
+// has them: a clone paints its source scaled to its own size, so any other
+// size stretches the clock or the status icons. The last allocation of a
+// source is used, since the top bar may only be laid out after this.
+const PanelCloneLayout = GObject.registerClass(
+class PanelCloneLayout extends Clutter.LayoutManager {
+    vfunc_get_preferred_width(_container, _forHeight) {
+        return [0, 0];
+    }
+
+    vfunc_get_preferred_height(container, _forWidth) {
+        const height = Math.max(0, ...container.get_children().map(
+            clone => clone.source.get_allocation_box().get_height()));
+        return [height, height];
+    }
+
+    vfunc_allocate(container, _box) {
+        for (const clone of container.get_children())
+            clone.allocate(clone.source.get_allocation_box());
+    }
+});
+
 export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
     constructor(sourceActor) {
         super(sourceActor, 0, St.Side.TOP);
@@ -789,8 +811,9 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
             }),
         });
 
-        this._panelBox = new St.BoxLayout({
+        this._panelBox = new St.Widget({
             style_class: 'panel-clone',
+            layout_manager: new PanelCloneLayout(),
         });
         this._innerBox.add_child(this._panelBox);
 
@@ -939,24 +962,31 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
 
         if (Main.layoutManager.size_class === SizeClass.XSMALL) {
             if (this._panelBox.get_n_children() === 0) {
-                const panelLeftClone = new Clutter.Clone({
-                    source: Main.panel._leftBox,
-                    height: Main.panel._leftBox.height,
-                });
-                this._panelBox.add_child(panelLeftClone);
-                const panelRightClone = new Clutter.Clone({
-                    source: Main.panel._rightBox,
-                    x_expand: true,
-                    x_align: Clutter.ActorAlign.END,
-                    height: Main.panel._rightBox.height,
-                });
-                this._panelBox.add_child(panelRightClone);
+                for (const source of [Main.panel._leftBox, Main.panel._rightBox]) {
+                    const clone = new Clutter.Clone({source});
+                    source.connectObject('notify::allocation',
+                        () => this._queuePanelBoxRelayout(), clone);
+                    this._panelBox.add_child(clone);
+                }
             }
         } else {
             this._panelBox.destroy_all_children();
         }
 
         return true;
+    }
+
+    _queuePanelBoxRelayout() {
+        // The top bar is being laid out: follow it once that is done
+        if (this._panelBoxRelayoutQueued)
+            return;
+
+        this._panelBoxRelayoutQueued = true;
+        global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._panelBoxRelayoutQueued = false;
+            this._panelBox.queue_relayout();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     close(params = {}) {
