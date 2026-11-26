@@ -152,6 +152,10 @@ shell_tests = [
     'name': 'quickSettingsPanelClone',
     'options': ['--hotplug'],
   },
+  {
+    'name': 'dateMenuColumns',
+    'options': ['--hotplug'],
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())

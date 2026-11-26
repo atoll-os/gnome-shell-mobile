@@ -3,6 +3,12 @@
 // overall menu
 #calendarArea {
   padding: $base_margin;
+
+  // one column on a phone in portrait, the notifications below the calendar column
+  &.one-column .datemenu-calendar-column {
+    &:ltr { margin-left: 0; }
+    &:rtl { margin-right: 0; }
+  }
 }
 
 .datemenu-popover {

@@ -11,6 +11,7 @@ import St from 'gi://St';
 import * as Main from './main.js';
 import * as PanelMenu from './panelMenu.js';
 import * as Calendar from './calendar.js';
+import {SizeClass} from './layout.js';
 import * as Weather from '../misc/weather.js';
 
 import {formatDateWithCFormatString, formatTime, clearCachedLocalTimeZone} from '../misc/dateUtils.js';
@@ -896,6 +897,7 @@ class DateMenuButton extends PanelMenu.Button {
 
         const hbox = new St.BoxLayout({name: 'calendarArea'});
         bin.add_child(hbox);
+        this._calendarArea = hbox;
 
         this._calendar = new Calendar.Calendar();
         this._calendar.connect('selected-date-changed', (_calendar, datetime) => {
@@ -928,6 +930,7 @@ class DateMenuButton extends PanelMenu.Button {
         });
         boxLayout.hookup_style(vbox);
         hbox.add_child(vbox);
+        this._calendarColumn = vbox;
 
         vbox.add_child(this._date);
         vbox.add_child(this._calendar);
@@ -964,6 +967,12 @@ class DateMenuButton extends PanelMenu.Button {
 
         Main.sessionMode.connect('updated', this._sessionUpdated.bind(this));
         this._sessionUpdated();
+
+        Main.layoutManager.connectObject(
+            'notify::size-class', () => this._syncColumns(),
+            'monitors-changed', () => this._syncColumns(),
+            this);
+        this._syncColumns();
     }
 
     _getEventSource() {
@@ -984,6 +993,27 @@ class DateMenuButton extends PanelMenu.Button {
         clearCachedLocalTimeZone();
 
         this._calendar.updateTimeZone();
+    }
+
+    _syncColumns() {
+        // A phone in portrait has no room for the notifications next to the
+        // calendar: show them below it, in one column
+        const {primaryMonitor} = Main.layoutManager;
+        const oneColumn =
+            Main.layoutManager.size_class === SizeClass.XSMALL &&
+            !!primaryMonitor && primaryMonitor.height > primaryMonitor.width;
+
+        this._calendarArea.orientation = oneColumn
+            ? Clutter.Orientation.VERTICAL
+            : Clutter.Orientation.HORIZONTAL;
+        this._calendarArea.set_child_above_sibling(oneColumn
+            ? this._messageList
+            : this._calendarColumn, null);
+
+        if (oneColumn)
+            this._calendarArea.add_style_class_name('one-column');
+        else
+            this._calendarArea.remove_style_class_name('one-column');
     }
 
     _sessionUpdated() {

@@ -2,6 +2,15 @@
 // a.k.a. notifications in the menu
 $_message_list_width: 29em;
 
+// in the date menu: next to the calendar column, or below it on a phone in
+// portrait, as wide as the column
+#calendarArea .message-list { width: $_message_list_width; }
+
+#calendarArea.one-column .message-list {
+  width: 0;
+  margin-top: $base_padding;
+}
+
 // main list
 .message-list {
   margin-top: 0px;
