@@ -133,6 +133,9 @@ shell_tests = [
   {
     'name': 'lockTwice',
   },
+  {
+    'name': 'calendarEventSource',
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())
