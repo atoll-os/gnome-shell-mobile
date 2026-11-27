@@ -212,6 +212,7 @@ class DBusEventSource extends EventSourceBase {
         this._isLoading = false;
 
         this._initialized = false;
+        this._cancellable = new Gio.Cancellable();
         this._dbusProxy = new CalendarServer();
         this._initProxy();
     }
@@ -220,7 +221,8 @@ class DBusEventSource extends EventSourceBase {
         let loaded = false;
 
         try {
-            await this._dbusProxy.init_async(GLib.PRIORITY_DEFAULT, null);
+            this._initializing = true;
+            await this._dbusProxy.init_async(GLib.PRIORITY_DEFAULT, this._cancellable);
             loaded = true;
         } catch (e) {
             // Ignore timeouts and install signals as normal, because with high
@@ -230,10 +232,20 @@ class DBusEventSource extends EventSourceBase {
             // (But still _initialized to false, because the proxy does not know
             // about the HasCalendars property and would cause an exception trying
             // to read it)
-            if (!e.matches(Gio.DBusError, Gio.DBusError.TIMED_OUT)) {
+            if (!this._cancellable.is_cancelled() &&
+                !e.matches(Gio.DBusError, Gio.DBusError.TIMED_OUT)) {
                 log(`Error loading calendars: ${e.message}`);
                 return;
             }
+        } finally {
+            this._initializing = false;
+        }
+
+        // Destroyed while the proxy was initializing: as the initialization
+        // still used the proxy, it is disposed only now
+        if (this._cancellable.is_cancelled()) {
+            this._dbusProxy.run_dispose();
+            return;
         }
 
         this._dbusProxy.connectSignal('EventsAddedOrUpdated',
@@ -262,7 +274,11 @@ class DBusEventSource extends EventSourceBase {
     }
 
     destroy() {
-        this._dbusProxy.run_dispose();
+        this._cancellable.cancel();
+
+        // An initialization still needs the proxy to finish
+        if (!this._initializing)
+            this._dbusProxy.run_dispose();
     }
 
     get hasCalendars() {
