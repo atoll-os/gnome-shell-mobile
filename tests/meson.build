@@ -136,6 +136,15 @@ shell_tests = [
   {
     'name': 'calendarEventSource',
   },
+  {
+    'name': 'remoteSearchProxy',
+    'env': {
+      # A test search provider and its app in a system data directory, as
+      # search providers are only loaded from those
+      'XDG_DATA_DIRS': '@0@:/usr/local/share:/usr/share'.format(
+        join_paths(meson.current_source_dir(), 'data', 'remote-search')),
+    },
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())
