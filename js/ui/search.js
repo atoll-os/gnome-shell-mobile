@@ -657,6 +657,9 @@ export const SearchResultsView = GObject.registerClass({
 
         this._searchTimeoutId = 0;
         this._cancellable = new Gio.Cancellable();
+        // Remote providers can still reply once the results are gone, as
+        // when the shell shuts down during a search
+        this.connect('destroy', () => this._cancellable.cancel());
 
         this._registerProvider(new AppDisplay.AppSearchProvider());
 
@@ -737,8 +740,10 @@ export const SearchResultsView = GObject.registerClass({
                     this._cancellable);
             }
         } finally {
-            this._results[provider.id] = results;
-            await this._updateResults(provider, terms, results);
+            if (!this._cancellable.is_cancelled()) {
+                this._results[provider.id] = results;
+                await this._updateResults(provider, terms, results);
+            }
         }
     }
 
