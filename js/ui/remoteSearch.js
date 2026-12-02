@@ -207,7 +207,8 @@ class RemoteSearchProvider {
             g_interface_name: proxyInfo.name,
             gFlags,
         });
-        this.proxy.init_async(GLib.PRIORITY_DEFAULT, null);
+        // The proxy only gets its connection once it is initialized
+        this._proxyInit = this.proxy.init_async(GLib.PRIORITY_DEFAULT, null);
 
         this.appInfo = appInfo;
         this.id = appInfo.get_id();
@@ -254,6 +255,7 @@ class RemoteSearchProvider {
 
     async getInitialResultSet(terms, cancellable) {
         try {
+            await this._proxyInit;
             const [results] = await this.proxy.GetInitialResultSetAsync(terms, cancellable);
             return results;
         } catch (error) {
@@ -265,6 +267,7 @@ class RemoteSearchProvider {
 
     async getSubsearchResultSet(previousResults, newTerms, cancellable) {
         try {
+            await this._proxyInit;
             const [results] = await this.proxy.GetSubsearchResultSetAsync(previousResults, newTerms, cancellable);
             return results;
         } catch (error) {
@@ -277,6 +280,7 @@ class RemoteSearchProvider {
     async getResultMetas(ids, cancellable) {
         let metas;
         try {
+            await this._proxyInit;
             [metas] = await this.proxy.GetResultMetasAsync(ids, cancellable);
         } catch (error) {
             if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
