@@ -1074,9 +1074,9 @@ export const AuthPrompt = GObject.registerClass({
             return;
         }
 
-        const signalId = this._userVerifier.connect('no-more-messages', () => {
-            this._userVerifier.disconnect(signalId);
-            this._userVerifier.clear();
+        const signalId = this._userVerifier.connect('no-more-messages', userVerifier => {
+            userVerifier.disconnect(signalId);
+            userVerifier.clear();
             onComplete();
         });
     }
