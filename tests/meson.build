@@ -145,6 +145,9 @@ shell_tests = [
         join_paths(meson.current_source_dir(), 'data', 'remote-search')),
     },
   },
+  {
+    'name': 'flashlightToggle',
+  },
 ]
 
 libgvc_path = fs.parent(libgvc.get_variable('libgvc').full_path())
