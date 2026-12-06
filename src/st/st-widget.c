@@ -540,7 +540,15 @@ st_widget_style_changed_internal (StWidget         *widget,
 
   /* update the style only if we are mapped */
   if (clutter_actor_is_mapped (CLUTTER_ACTOR (widget)))
-    st_widget_recompute_style (widget, old_theme_node, flags);
+    {
+      st_widget_recompute_style (widget, old_theme_node, flags);
+    }
+  else if (old_theme_node)
+    {
+      /* The style is only recomputed once we are mapped, but sizes that
+       * were requested with the old one must not outlive it */
+      clutter_actor_queue_relayout (CLUTTER_ACTOR (widget));
+    }
 
   /* Descend through all children. If the actor is not mapped,
    * children will clear their theme node without recomputing style.

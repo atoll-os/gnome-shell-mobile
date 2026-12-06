@@ -536,6 +536,29 @@ test_inline_style (void)
                  st_theme_node_get_padding (text3, ST_SIDE_BOTTOM));
 }
 
+static void
+test_unmapped_style_change (void)
+{
+  ClutterActor *widget;
+  float width;
+
+  test = "unmapped_style_change";
+  widget = g_object_new (ST_TYPE_WIDGET, "style", "width: 10px;", NULL);
+  clutter_actor_add_child (stage, widget);
+  clutter_actor_hide (widget);
+
+  clutter_actor_get_preferred_width (widget, -1, NULL, &width);
+  assert_length ("widget", "width", 10., width);
+
+  /* The widget isn't mapped, so its style is only recomputed once it is,
+   * but the size it got with the old one has to go right away */
+  st_widget_set_style (ST_WIDGET (widget), "width: 20px;");
+  clutter_actor_get_preferred_width (widget, -1, NULL, &width);
+  assert_length ("widget", "width", 20., width);
+
+  clutter_actor_destroy (widget);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -619,6 +642,7 @@ main (int argc, char **argv)
   test_font_features ();
   test_pseudo_class ();
   test_inline_style ();
+  test_unmapped_style_change ();
 
   g_object_unref (button);
   g_object_unref (group1);
