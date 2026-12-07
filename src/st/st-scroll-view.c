@@ -1215,6 +1215,26 @@ st_scroll_view_get_vadjustment (StScrollView *scroll)
 }
 
 /**
+ * st_scroll_view_get_pan_gesture:
+ * @scroll: a #StScrollView
+ *
+ * Gets the internal #ClutterPanGesture used for touch scrolling.
+ *
+ * Returns: (transfer none): the pan gesture
+ */
+ClutterPanGesture *
+st_scroll_view_get_pan_gesture (StScrollView *scroll)
+{
+  StScrollViewPrivate *priv;
+
+  g_return_val_if_fail (ST_IS_SCROLL_VIEW (scroll), NULL);
+
+  priv = st_scroll_view_get_instance_private (scroll);
+
+  return priv->pan_gesture;
+}
+
+/**
  * st_scroll_view_get_column_size:
  * @scroll: a #StScrollView
  *

@@ -253,7 +253,7 @@ export const LayoutManager = GObject.registerClass({
         this._startingUp = true;
 
         // Set up stage hierarchy to group all UI actors under one container.
-        this.uiGroup = new UiActor({name: 'uiGroup'});
+        this.uiGroup = new UiActor({name: 'uiGroup', reactive: true});
         this.uiGroup.set_no_layout(true);
 
         global.stage.add_child(this.uiGroup);
@@ -284,6 +284,12 @@ export const LayoutManager = GObject.registerClass({
         global.connect('shutdown', () => {
             const monitorManager = global.backend.get_monitor_manager();
             monitorManager.disconnectObject(this);
+
+            // The keyboardBox lives in the input panel group and carries a
+            // JS-defined MonitorConstraint; destroy it while the JS context
+            // is still alive, or clearing the constraint during stage
+            // destruction calls into a freed vtable.
+            this.keyboardBox.destroy();
 
             const adoptedUiGroupActors = [
                 global.window_group,
@@ -408,7 +414,7 @@ export const LayoutManager = GObject.registerClass({
             name: 'keyboardBox',
             visible: false,
         });
-        this.addTopChrome(this.keyboardBox);
+        inputPanelGroup.add_child(this.keyboardBox);
         this._keyboardHeightNotifyId = 0;
 
         this.screenshotUIGroup = new St.Widget({
