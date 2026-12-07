@@ -441,7 +441,7 @@ export const LayoutManager = GObject.registerClass({
         // Need to update struts on new workspaces when they are added
         const workspaceManager = global.workspace_manager;
         workspaceManager.connect('notify::n-workspaces',
-            this._queueUpdateRegions.bind(this));
+            this._updateRegions.bind(this));
 
         const display = global.display;
         display.connect('in-fullscreen-changed',
@@ -1335,6 +1335,10 @@ export const LayoutManager = GObject.registerClass({
         // We don't update the stage input region while in a modal,
         // so queue an update now.
         this._queueUpdateRegions();
+    }
+
+    get starting_up() {
+        return this._startingUp;
     }
 });
 
