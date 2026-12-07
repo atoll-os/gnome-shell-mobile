@@ -2,11 +2,11 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
-import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Params from '../misc/params.js';
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 
 const ICON_SIZE = 96;
 
@@ -14,7 +14,7 @@ const PAGE_SWITCH_TIME = 300;
 
 /** @enum {number} */
 const IconSize = {
-    LARGE: 96,
+//    LARGE: 96,
     MEDIUM: 64,
     MEDIUM_SMALL: 48,
     SMALL: 32,
@@ -59,7 +59,7 @@ export const DragLocation = {
 };
 
 export const BaseIcon = GObject.registerClass(
-class BaseIcon extends Shell.SquareBin {
+class BaseIcon extends St.BoxLayout {
     _init(label, params) {
         params = Params.parse(params, {
             createIcon: null,
@@ -71,19 +71,15 @@ class BaseIcon extends Shell.SquareBin {
         if (params.showLabel)
             styleClass += ' overview-icon-with-label';
 
-        super._init({style_class: styleClass});
-
-        this._box = new St.BoxLayout({
+        super._init({
+            style_class: styleClass,
             orientation: Clutter.Orientation.VERTICAL,
-            x_expand: true,
-            y_expand: true,
         });
-        this.set_child(this._box);
 
         this.iconSize = ICON_SIZE;
         this._iconBin = new St.Bin({x_align: Clutter.ActorAlign.CENTER});
 
-        this._box.add_child(this._iconBin);
+        this.add_child(this._iconBin);
 
         if (params.showLabel) {
             this.label = new St.Label({text: label});
@@ -91,7 +87,7 @@ class BaseIcon extends Shell.SquareBin {
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
             });
-            this._box.add_child(this.label);
+            this.add_child(this.label);
         } else {
             this.label = null;
         }
@@ -105,6 +101,31 @@ class BaseIcon extends Shell.SquareBin {
         const cache = St.TextureCache.get_default();
         cache.connectObject(
             'icon-theme-changed', this._onIconThemeChanged.bind(this), this);
+
+        this._updateSquareLayout();
+        Main.layoutManager.connectObject('notify::size-class',
+            () => this._updateSquareLayout(), this);
+    }
+
+    vfunc_get_preferred_width(forHeight) {
+        if (Main.layoutManager.size_class === SizeClass.XSMALL)
+            return super.vfunc_get_preferred_width(forHeight);
+
+        return super.vfunc_get_preferred_height(-1);
+    }
+
+    _updateSquareLayout() {
+        if (Main.layoutManager.size_class === SizeClass.XSMALL) {
+            if (this.label) {
+                this._const = new Clutter.BindConstraint({
+                    source: this._iconBin,
+                    coordinate: Clutter.BindCoordinate.WIDTH,
+                });
+                this.label.add_constraint(this._const);
+            }
+        } else if (this.label && this._const) {
+            this.label.remove_constraint(this._const);
+        }
     }
 
     // This can be overridden by a subclass, or by the createIcon
@@ -163,11 +184,11 @@ class BaseIcon extends Shell.SquareBin {
         // Animate only the child instead of the entire actor, so the
         // styles like hover and running are not applied while
         // animating.
-        zoomOutActor(this.child);
+        zoomOutActor(this);
     }
 
     animateZoomOutAtPos(x, y) {
-        zoomOutActorAtPos(this.child, x, y);
+        zoomOutActorAtPos(this, x, y);
     }
 
     update() {
@@ -319,7 +340,7 @@ export const IconGridLayout = GObject.registerClass({
 
         this._iconSize = this.fixedIconSize !== -1
             ? this.fixedIconSize
-            : IconSize.LARGE;
+            : IconSize.MEDIUM;
 
         this._pageSizeChanged = false;
         this._pageHeight = 0;
@@ -354,7 +375,8 @@ export const IconGridLayout = GObject.registerClass({
         this._containerDestroyedId = 0;
         this._updateIconSizesLaterId = 0;
 
-        this._childrenMaxSize = -1;
+        this._childrenMaxWidth = -1;
+        this._childrenMaxHeight = -1;
     }
 
     _findBestIconSize() {
@@ -376,10 +398,8 @@ export const IconGridLayout = GObject.registerClass({
                 const [firstItemWidth, firstItemHeight] =
                     firstItem.get_preferred_size();
 
-                const itemSize = Math.max(firstItemWidth, firstItemHeight);
-
-                usedWidth = itemSize * nColumns;
-                usedHeight = itemSize * nRows;
+                usedWidth = firstItemWidth * nColumns;
+                usedHeight = firstItemHeight * nRows;
             } else {
                 usedWidth = size * nColumns;
                 usedHeight = size * nRows;
@@ -392,7 +412,7 @@ export const IconGridLayout = GObject.registerClass({
                 this._pageHeight - usedHeight -  rowSpacingPerPage -
                 this.pagePadding.top - this.pagePadding.bottom;
 
-            if (emptyHSpace >= 0 && emptyVSpace > 0)
+            if (emptyHSpace >= 0 && emptyVSpace >= 0)
                 return size;
         }
 
@@ -400,7 +420,7 @@ export const IconGridLayout = GObject.registerClass({
     }
 
     _getChildrenMaxSize() {
-        if (this._childrenMaxSize === -1) {
+        if (this._childrenMaxWidth === -1) {
             let minWidth = 0;
             let minHeight = 0;
 
@@ -419,10 +439,11 @@ export const IconGridLayout = GObject.registerClass({
                 }
             }
 
-            this._childrenMaxSize = Math.max(minWidth, minHeight);
+            this._childrenMaxWidth = minWidth;
+            this._childrenMaxHeight = minHeight;
         }
 
-        return this._childrenMaxSize;
+        return [this._childrenMaxWidth, this._childrenMaxHeight];
     }
 
     _updateVisibleChildrenForPage(pageIndex) {
@@ -430,9 +451,26 @@ export const IconGridLayout = GObject.registerClass({
             this._pages[pageIndex].children.filter(actor => actor.visible);
     }
 
-    _updatePages() {
-        for (let i = 0; i < this._pages.length; i++)
+    /**
+     * updatePages:
+     *
+     * Updates the pagination and the icon size after the number of rows
+     * or columns per page changed: Items that no longer fit on their page
+     * are moved to the following pages and, unless incomplete pages are
+     * allowed, pages are filled up with the items of the following ones.
+     *
+     * This may add or remove pages, so it must not be called from within
+     * an allocation cycle.
+     */
+    updatePages() {
+        for (let i = 0; i < this._pages.length; i++) {
             this._relocateSurplusItems(i);
+
+            if (!this.allowIncompletePages)
+                this._fillItemVacancies(i);
+        }
+
+        this._updateIconSize();
     }
 
     _unlinkItem(item) {
@@ -558,7 +596,7 @@ export const IconGridLayout = GObject.registerClass({
                     this._fillItemVacancies(itemData.pageIndex);
             }),
             queueRelayoutId: item.connect('queue-relayout', () => {
-                this._childrenMaxSize = -1;
+                this._childrenMaxWidth = this._childrenMaxHeight = -1;
             }),
         });
 
@@ -569,11 +607,11 @@ export const IconGridLayout = GObject.registerClass({
         this._relocateSurplusItems(pageIndex);
     }
 
-    _calculateSpacing(childSize) {
+    _calculateSpacing(childWidth, childHeight) {
         const nColumns = this.columnsPerPage;
         const nRows = this.rowsPerPage;
-        const usedWidth = childSize * nColumns;
-        const usedHeight = childSize * nRows;
+        const usedWidth = childWidth * nColumns;
+        const usedHeight = childHeight * nRows;
         const columnSpacingPerPage = this.columnSpacing * (nColumns - 1);
         const rowSpacingPerPage = this.rowSpacing * (nRows - 1);
 
@@ -601,17 +639,20 @@ export const IconGridLayout = GObject.registerClass({
             hSpacing = this.columnSpacing;
             break;
         case Clutter.ActorAlign.FILL:
-            hSpacing = this.columnSpacing + emptyHSpace / (nColumns - 1);
+            hSpacing = this.columnSpacing + emptyHSpace / (nColumns + 1);
 
             // Maybe constraint horizontal spacing
             if (this.maxColumnSpacing !== -1 && hSpacing > this.maxColumnSpacing) {
                 const extraHSpacing =
-                    (this.maxColumnSpacing - this.columnSpacing) * (nColumns - 1);
+                    (this.maxColumnSpacing - this.columnSpacing) * (nColumns + 1);
 
                 hSpacing = this.maxColumnSpacing;
                 leftEmptySpace +=
                     Math.max((emptyHSpace - extraHSpacing) / 2, 0);
             }
+
+            leftEmptySpace += hSpacing;
+
             break;
         }
 
@@ -646,7 +687,7 @@ export const IconGridLayout = GObject.registerClass({
         return [leftEmptySpace, topEmptySpace, hSpacing, vSpacing];
     }
 
-    _getRowPadding(align, items, itemIndex, childSize, spacing) {
+    _getRowPadding(align, items, itemIndex, childWidth, spacing) {
         if (align === Clutter.ActorAlign.START ||
             align === Clutter.ActorAlign.FILL)
             return 0;
@@ -664,7 +705,7 @@ export const IconGridLayout = GObject.registerClass({
         const rowEnd = Math.min((row + 1) * this.columnsPerPage - 1, items.length - 1);
         const itemsInThisRow = rowEnd - rowStart + 1;
         const nEmpty = this.columnsPerPage - itemsInThisRow;
-        const availableWidth = nEmpty * (spacing + childSize);
+        const availableWidth = nEmpty * (spacing + childWidth);
 
         const isRtl =
             Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;
@@ -743,10 +784,10 @@ export const IconGridLayout = GObject.registerClass({
 
         const isRtl =
             Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;
-        const childSize = this._getChildrenMaxSize();
+        const [childWidth, childHeight] = this._getChildrenMaxSize();
 
         const [leftEmptySpace, topEmptySpace, hSpacing, vSpacing] =
-            this._calculateSpacing(childSize);
+            this._calculateSpacing(childWidth, childHeight);
 
         const childBox = new Clutter.ActorBox();
 
@@ -771,11 +812,11 @@ export const IconGridLayout = GObject.registerClass({
                     column = swap(column, columnsPerPage);
 
                 const rowPadding = this._getRowPadding(lastRowAlign,
-                    page.visibleChildren, itemIndex, childSize, hSpacing);
+                    page.visibleChildren, itemIndex, childWidth, hSpacing);
 
                 // Icon position
-                let x = leftEmptySpace + rowPadding + column * (childSize + hSpacing);
-                let y = topEmptySpace + row * (childSize + vSpacing);
+                let x = leftEmptySpace + rowPadding + column * (childWidth + hSpacing);
+                let y = topEmptySpace + row * (childHeight + vSpacing);
 
                 // Page start
                 switch (orientation) {
@@ -791,8 +832,8 @@ export const IconGridLayout = GObject.registerClass({
 
                 const [,, naturalWidth, naturalHeight] = item.get_preferred_size();
                 childBox.set_size(
-                    Math.max(childSize, naturalWidth),
-                    Math.max(childSize, naturalHeight));
+                    Math.max(childWidth, naturalWidth),
+                    Math.max(childHeight, naturalHeight));
 
                 if (!shouldEaseItems || pageSizeChanged)
                     item.allocate(childBox);
@@ -988,6 +1029,20 @@ export const IconGridLayout = GObject.registerClass({
             resolve => this._iconSizeUpdateResolveCbs.push(resolve));
     }
 
+    _updateIconSize() {
+        const iconSize = this._findBestIconSize();
+
+        if (this._iconSize === iconSize)
+            return;
+
+        this._iconSize = iconSize;
+
+        for (const child of this._container)
+            child.icon.setIconSize(iconSize);
+
+        this.notify('icon-size');
+    }
+
     adaptToSize(pageWidth, pageHeight) {
         if (this._pageWidth === pageWidth && this._pageHeight === pageHeight)
             return;
@@ -1000,16 +1055,7 @@ export const IconGridLayout = GObject.registerClass({
             const laters = global.compositor.get_laters();
             this._updateIconSizesLaterId =
                 laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
-                    const iconSize = this._findBestIconSize();
-
-                    if (this._iconSize !== iconSize) {
-                        this._iconSize = iconSize;
-
-                        for (const child of this._container)
-                            child.icon.setIconSize(iconSize);
-
-                        this.notify('icon-size');
-                    }
+                    this._updateIconSize();
 
                     this._updateIconSizesLaterId = 0;
                     return GLib.SOURCE_REMOVE;
@@ -1030,9 +1076,9 @@ export const IconGridLayout = GObject.registerClass({
      * under (`x`, `y`)
      */
     getDropTarget(x, y) {
-        const childSize = this._getChildrenMaxSize();
+        const [childWidth, childHeight] = this._getChildrenMaxSize();
         const [leftEmptySpace, topEmptySpace, hSpacing, vSpacing] =
-            this._calculateSpacing(childSize);
+            this._calculateSpacing(childWidth, childHeight);
 
         const isRtl =
             Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;
@@ -1057,10 +1103,10 @@ export const IconGridLayout = GObject.registerClass({
             adjY %= this._pageHeight;
 
         const gridWidth =
-            childSize * this.columnsPerPage +
+            childWidth * this.columnsPerPage +
             hSpacing * (this.columnsPerPage - 1);
         const gridHeight =
-            childSize * this.rowsPerPage +
+            childHeight * this.rowsPerPage +
             vSpacing * (this.rowsPerPage - 1);
 
         const inTopEmptySpace = adjY < topEmptySpace;
@@ -1189,8 +1235,17 @@ export const IconGrid = GObject.registerClass({
         this._gridModes = defaultGridModes;
         this._currentPage = 0;
         this._currentMode = -1;
+        this._updateGridModeLaterId = 0;
 
-        this.connect('destroy', () => layoutManager.disconnect(pagesChangedId));
+        this.connect('destroy', () => {
+            layoutManager.disconnect(pagesChangedId);
+
+            if (this._updateGridModeLaterId !== 0) {
+                const laters = global.compositor.get_laters();
+                laters.remove(this._updateGridModeLaterId);
+                this._updateGridModeLaterId = 0;
+            }
+        });
     }
 
     vfunc_child_added(child) {
@@ -1240,7 +1295,44 @@ export const IconGrid = GObject.registerClass({
             }
         }
 
-        this._setGridMode(bestMode);
+        return bestMode;
+    }
+
+    _updateGridMode(width, height) {
+        const modeIndex = this._findBestModeForSize(width, height);
+
+        if (modeIndex === this._currentMode)
+            return;
+
+        // Switching between modes with the same number of items per page
+        // only changes the shape of the pages, which the layout manager
+        // handles as part of the allocation.
+        const mode = this._gridModes[modeIndex];
+        if (modeIndex === -1 || mode.rows * mode.columns === this.itemsPerPage) {
+            this._setGridMode(modeIndex);
+            return;
+        }
+
+        // A different number of items per page means moving items between
+        // pages, and adding or removing pages. That changes the size of
+        // the grid and must not happen from within an allocation, so keep
+        // the current mode for now and finish the switch before the next
+        // frame is laid out.
+        if (this._updateGridModeLaterId !== 0)
+            return;
+
+        const laters = global.compositor.get_laters();
+        this._updateGridModeLaterId =
+            laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+                this._updateGridModeLaterId = 0;
+
+                const [allocWidth, allocHeight] = this.allocation.get_size();
+                this._setGridMode(this._findBestModeForSize(allocWidth, allocHeight));
+                this.layout_manager.updatePages();
+                this.queue_relayout();
+
+                return GLib.SOURCE_REMOVE;
+            });
     }
 
     vfunc_child_removed(child) {
@@ -1250,7 +1342,7 @@ export const IconGrid = GObject.registerClass({
 
     vfunc_allocate(box) {
         const [width, height] = box.get_size();
-        this._findBestModeForSize(width, height);
+        this._updateGridMode(width, height);
         this.layout_manager.adaptToSize(width, height);
         super.vfunc_allocate(box);
     }
@@ -1454,6 +1546,7 @@ export const IconGrid = GObject.registerClass({
 
     setGridModes(modes) {
         this._gridModes = modes ? modes : defaultGridModes;
+        this._currentMode = -1;
         this.queue_relayout();
     }
 

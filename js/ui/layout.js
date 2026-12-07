@@ -787,8 +787,20 @@ export const LayoutManager = GObject.registerClass({
     }
 
     _updateSizeClass() {
+        if (this.primaryMonitor && this.primaryMonitor.width > this.primaryMonitor.height)
+            this.uiGroup.add_style_class_name('horizontal');
+        else
+            this.uiGroup.remove_style_class_name('horizontal');
+
         if (this.primaryMonitor) {
-            const sizeClass = this._computeSizeClass();
+            let sizeClass = this._computeSizeClass();
+
+            // Lets the phone layout be tried on larger screens, and the
+            // desktop layout on phones
+            if (this._forceInvertPhoneSizeClass) {
+                sizeClass = sizeClass === SizeClass.XSMALL
+                    ? SizeClass.SMALL : SizeClass.XSMALL;
+            }
 
             if (this._sizeClass !== sizeClass) {
                 this._sizeClass = sizeClass;
@@ -808,6 +820,15 @@ export const LayoutManager = GObject.registerClass({
         if (styleClass)
             this.uiGroup.add_style_class_name(styleClass);
         this._sizeStyleClass = styleClass;
+    }
+
+    set forceInvertPhoneSizeClass(forceInvert) {
+        this._forceInvertPhoneSizeClass = forceInvert;
+        this._updateSizeClass();
+    }
+
+    get forceInvertPhoneSizeClass() {
+        return this._forceInvertPhoneSizeClass;
     }
 
     _monitorsChanged() {

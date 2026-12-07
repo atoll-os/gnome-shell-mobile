@@ -614,7 +614,10 @@ export const Dash = GObject.registerClass({
         const firstButton = iconChildren[0].child;
         const firstIcon = firstButton._delegate.icon;
 
-        // Enforce valid spacings during the size request
+        // Enforce valid spacings during the size request. An icon creates its
+        // icon actor when it gets its style, which a dash that was never shown
+        // (as on phones) did not give it yet.
+        firstIcon.ensure_style();
         firstIcon.icon.ensure_style();
         const [, , iconWidth, iconHeight] = firstIcon.icon.get_preferred_size();
         const [, , buttonWidth, buttonHeight] = firstButton.get_preferred_size();
