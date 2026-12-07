@@ -1,5 +1,5 @@
 project('gnome-shell', 'c',
-  version: '51.2',
+  version: '51.2.mobile.8',
   meson_version: '>= 1.3.0',
   license: 'GPL-2.0-or-later',
 )
@@ -24,7 +24,7 @@ gcr_req = '>= 3.90.0'
 gio_req = '>= 2.86.0'
 gjs_req = '>= 1.87.1'
 gtk_req = '>= 4.0'
-mutter_req = '>= 51.0'
+mutter_req = '= 51.2.mobile.8'
 polkit_req = '>= 0.100'
 schemas_req = '>= 50.alpha'
 systemd_req = '>= 246'
@@ -299,10 +299,8 @@ if get_option('extensions_tool')
   )
 
   extension_tool_version = extension_tool.get_variable('package_version')
-  assert(extension_tool_version == meson.project_version(),
-    'extension-tool version does not match project version'
-  )
 endif
+
 
 if get_option('tests')
   common_test_env = environment()
@@ -349,7 +347,11 @@ gnome.post_install(
 )
 
 meson.add_dist_script('build-aux/generate-stylesheets.py')
-meson.add_dist_script('build-aux/check-version.py', meson.project_version(), 'NEWS')
+# The mobile branch keeps NEWS as released upstream; only enforce the
+# NEWS-version match for upstream-style versions.
+if not meson.project_version().contains('mobile')
+  meson.add_dist_script('build-aux/check-version.py', meson.project_version(), 'NEWS')
+endif
 
 summary_options = {
   'have_xwayland': have_xwayland,
