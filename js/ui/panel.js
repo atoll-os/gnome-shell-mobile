@@ -13,6 +13,7 @@ import * as PopupMenu from './popupMenu.js';
 import * as PanelMenu from './panelMenu.js';
 import {QuickSettingsMenu, SystemIndicator} from './quickSettings.js';
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 import * as Util from '../misc/util.js';
 
 import * as RemoteAccessStatus from './status/remoteAccess.js';
@@ -446,6 +447,14 @@ const PANEL_ITEM_IMPLEMENTATIONS = {
     'screenSharing': ScreenSharingIndicator,
 };
 
+const PANEL_PHONE_ITEM_IMPLEMENTATIONS = {
+    'quickSettings': QuickSettings,
+    'dateMenu': DateMenuButton,
+    'keyboard': InputSourceIndicator, // this has to be there for OSK to work
+    'screenRecording': ScreenRecordingIndicator,
+    'screenSharing': ScreenSharingIndicator,
+};
+
 export class Panel extends St.Widget {
     static {
         GObject.registerClass(this);
@@ -686,9 +695,12 @@ export class Panel extends St.Widget {
     }
 
     _ensureIndicator(role) {
+        const implementations = Main.layoutManager.size_class === SizeClass.XSMALL
+            ? PANEL_PHONE_ITEM_IMPLEMENTATIONS : PANEL_ITEM_IMPLEMENTATIONS;
+
         let indicator = this.statusArea[role];
         if (!indicator) {
-            const constructor = PANEL_ITEM_IMPLEMENTATIONS[role];
+            const constructor = implementations[role];
             if (!constructor) {
                 // This icon is not implemented (this is a bug)
                 return null;
