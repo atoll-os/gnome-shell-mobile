@@ -15,8 +15,6 @@ import * as Util from '../misc/util.js';
 import * as Workspace from './workspace.js';
 import {ThumbnailsBox} from './workspaceThumbnail.js';
 
-const WORKSPACE_SWITCH_TIME = 250;
-
 const MUTTER_SCHEMA = 'org.gnome.mutter';
 
 const WORKSPACE_MIN_SPACING = 24;
@@ -88,8 +86,11 @@ export const FitMode = {
     ALL: 1,
 };
 
-export const WorkspacesView = GObject.registerClass(
-class WorkspacesView extends WorkspacesViewBase {
+export const WorkspacesView = GObject.registerClass({
+    Signals: {
+        'workspace-size-changed':  { param_types: [GObject.TYPE_DOUBLE] },
+    },
+}, class WorkspacesView extends WorkspacesViewBase {
     _init(monitorIndex, controls, scrollAdjustment, fitModeAdjustment, overviewAdjustment) {
         const workspaceManager = global.workspace_manager;
 
@@ -98,12 +99,10 @@ class WorkspacesView extends WorkspacesViewBase {
         this._controls = controls;
         this._fitModeAdjustment = fitModeAdjustment;
         this._fitModeAdjustment.connectObject('notify::value', () => {
-            this._updateVisibility();
             this._updateWorkspacesState();
             this.queue_relayout();
         }, this);
 
-        this._animating = false; // tweening
         this._gestureActive = false; // touch(pad) gestures
 
         this._scrollAdjustment = scrollAdjustment;
@@ -121,9 +120,6 @@ class WorkspacesView extends WorkspacesViewBase {
                 this._workspaces.forEach(
                     (ws, i) => this.set_child_at_index(ws, i));
             }, this);
-
-        global.window_manager.connectObject('switch-workspace',
-            this._activeWorkspaceChanged.bind(this), this);
     }
 
     _getFirstFitAllWorkspaceBox(box, spacing, vertical) {
@@ -386,6 +382,8 @@ class WorkspacesView extends WorkspacesViewBase {
                     fitAllY1);
             }
         });
+
+        this.emit('workspace-size-changed', box.get_width());
     }
 
     getActiveWorkspace() {
@@ -402,41 +400,6 @@ class WorkspacesView extends WorkspacesViewBase {
     syncStacking(stackIndices) {
         for (let i = 0; i < this._workspaces.length; i++)
             this._workspaces[i].syncStacking(stackIndices);
-    }
-
-    _scrollToActive() {
-        const {workspaceManager} = global;
-        const active = workspaceManager.get_active_workspace_index();
-
-        this._animating = true;
-        this._updateVisibility();
-
-        this._scrollAdjustment.remove_transition('value');
-        this._scrollAdjustment.ease(active, {
-            duration: WORKSPACE_SWITCH_TIME,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            onComplete: () => {
-                this._animating = false;
-                this._updateVisibility();
-            },
-        });
-    }
-
-    _updateVisibility() {
-        const workspaceManager = global.workspace_manager;
-        const active = workspaceManager.get_active_workspace_index();
-
-        const fitMode = this._fitModeAdjustment.value;
-        const singleFitMode = fitMode === FitMode.SINGLE;
-
-        for (let w = 0; w < this._workspaces.length; w++) {
-            const workspace = this._workspaces[w];
-
-            if (this._animating || this._gestureActive || !singleFitMode)
-                workspace.show();
-            else
-                workspace.visible = Math.abs(w - active) <= 1;
-        }
     }
 
     _raiseActiveWorkspace() {
@@ -475,12 +438,6 @@ class WorkspacesView extends WorkspacesViewBase {
         }
 
         this._updateWorkspacesState();
-        this._updateVisibility();
-        this._raiseActiveWorkspace();
-    }
-
-    _activeWorkspaceChanged(_wm, _from, _to, _direction) {
-        this._scrollToActive();
         this._raiseActiveWorkspace();
     }
 
@@ -492,16 +449,10 @@ class WorkspacesView extends WorkspacesViewBase {
 
     startTouchGesture() {
         this._gestureActive = true;
-
-        this._updateVisibility();
     }
 
     endTouchGesture() {
         this._gestureActive = false;
-
-        // Make sure title captions etc are shown as necessary
-        this._scrollToActive();
-        this._updateVisibility();
     }
 
     // sync the workspaces' positions to the value of the scroll adjustment
@@ -862,31 +813,19 @@ export class WorkspacesDisplay extends St.Widget {
         const workspaceManager = global.workspace_manager;
         this._scrollAdjustment = scrollAdjustment;
 
-        global.window_manager.connectObject('switch-workspace',
-            this._activeWorkspaceChanged.bind(this), this);
-
-        this._swipeTracker = new SwipeTracker.SwipeTracker(
-            Main.layoutManager.overviewGroup,
+        this._swipeTracker = new SwipeTracker.SwipeTracker(this,
             Clutter.Orientation.HORIZONTAL,
             Shell.ActionMode.OVERVIEW,
             {
-                allowDrag: false,
                 name: 'WorkspacesView swipe tracker',
             });
         this._swipeTracker.allowLongSwipes = true;
-        this._swipeTracker.connect('begin', this._switchWorkspaceBegin.bind(this));
-        this._swipeTracker.connect('update', this._switchWorkspaceUpdate.bind(this));
-        this._swipeTracker.connect('end', this._switchWorkspaceEnd.bind(this));
-        this.connect('notify::mapped', this._updateSwipeTracker.bind(this));
+        this._swipeTracker.connect('begin', this.workspacesGestureBegin.bind(this));
+        this._swipeTracker.connect('update', this.workspacesGestureUpdate.bind(this));
+        this._swipeTracker.connect('end', this.workspacesGestureEnd.bind(this));
 
         workspaceManager.connectObject(
-            'workspaces-reordered', this._workspacesReordered.bind(this),
-            'notify::layout-rows', this._updateTrackerOrientation.bind(this), this);
-        this._updateTrackerOrientation();
-
-        Main.overview.connectObject(
-            'window-drag-begin', this._windowDragBegin.bind(this),
-            'window-drag-end', this._windowDragEnd.bind(this), this);
+            'workspaces-reordered', this._workspacesReordered.bind(this), this);
 
         Main.layoutManager.connectObject(
             'monitors-changed', () => this._updateWorkspacesViews(),
@@ -898,27 +837,7 @@ export class WorkspacesDisplay extends St.Widget {
 
         this._settings = new Gio.Settings({schema_id: MUTTER_SCHEMA});
 
-        this._inWindowDrag = false;
-        this._leavingOverview = false;
-
         this._gestureActive = false; // touch(pad) gestures
-    }
-
-    _windowDragBegin() {
-        this._inWindowDrag = true;
-        this._updateSwipeTracker();
-    }
-
-    _windowDragEnd() {
-        this._inWindowDrag = false;
-        this._updateSwipeTracker();
-    }
-
-    _updateSwipeTracker() {
-        this._swipeTracker.enabled =
-            this.mapped &&
-            !this._inWindowDrag &&
-            !this._leavingOverview;
     }
 
     _workspacesReordered() {
@@ -926,23 +845,6 @@ export class WorkspacesDisplay extends St.Widget {
 
         this._scrollAdjustment.value =
             workspaceManager.get_active_workspace_index();
-    }
-
-    _activeWorkspaceChanged(_wm, _from, to, _direction) {
-        if (this._gestureActive)
-            return;
-
-        this._scrollAdjustment.ease(to, {
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            duration: WORKSPACE_SWITCH_TIME,
-        });
-    }
-
-    _updateTrackerOrientation() {
-        const {layoutRows} = global.workspace_manager;
-        this._swipeTracker.orientation = layoutRows !== -1
-            ? Clutter.Orientation.HORIZONTAL
-            : Clutter.Orientation.VERTICAL;
     }
 
     _directionForProgress(progress) {
@@ -961,17 +863,38 @@ export class WorkspacesDisplay extends St.Widget {
         }
     }
 
-    _switchWorkspaceBegin(tracker, monitor) {
+    workspacesGestureBegin(tracker, monitor) {
         if (this._workspacesOnlyOnPrimary && monitor !== this._primaryIndex)
             return;
 
         const workspaceManager = global.workspace_manager;
         const adjustment = this._scrollAdjustment;
-        if (this._gestureActive)
-            adjustment.remove_transition('value');
 
-        const distance = global.workspace_manager.layout_rows === -1
-            ? this.height : this.width;
+        let wasEasingTo = null;
+        const transition = adjustment.get_transition('value');
+        if (transition) {
+            wasEasingTo = transition.get_interval().peek_final_value();
+            adjustment.remove_transition('value');
+        }
+
+
+        const primaryView = this._workspacesViews[this._primaryIndex];
+
+
+        const workspace = primaryView.getActiveWorkspace();
+        let distance = 0;
+
+        if (workspace.has_allocation()) {
+            const workspaceTransformedExtents = workspace.get_transformed_extents();
+
+            distance = global.workspace_manager.layout_rows === -1
+                ? workspaceTransformedExtents.size.height
+                : workspaceTransformedExtents.size.width;
+        }
+
+        // the workspace might not be allocated yet, so fall back to monitor width
+        if (distance === 0)
+            distance = Main.layoutManager.primaryMonitor.width;
 
         for (let i = 0; i < this._workspacesViews.length; i++)
             this._workspacesViews[i].startTouchGesture();
@@ -980,27 +903,38 @@ export class WorkspacesDisplay extends St.Widget {
         const points = Array.from(
             {length: workspaceManager.n_workspaces}, (v, i) => i);
 
-        tracker.confirmSwipe(distance, points, progress, Math.round(progress));
+        tracker.confirmSwipe(distance, points, progress, Math.round(progress), wasEasingTo);
 
         this._gestureActive = true;
+        this._activeTracker = tracker;
     }
 
-    _switchWorkspaceUpdate(tracker, progress) {
+    workspacesGestureUpdate(tracker, progress) {
         const adjustment = this._scrollAdjustment;
         adjustment.value = progress * adjustment.page_size;
     }
 
-    _switchWorkspaceEnd(tracker, duration, endProgress) {
+    workspacesGestureEnd(tracker, duration, endProgress, stoppedCb) {
         const workspaceManager = global.workspace_manager;
         const newWs = workspaceManager.get_workspace_by_index(endProgress);
 
+        this._activeTracker = null;
+
         this._scrollAdjustment.ease(endProgress, {
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            mode: Clutter.AnimationMode.EASE_OUT_EXPO,
             duration,
-            onComplete: () => {
-                if (!newWs.active)
-                    newWs.activate(global.get_current_time());
-                this._endTouchGesture();
+            onStopped: (finished) => {
+                /* Activating the workspace needs to happen before calling
+                 * stoppedCb so that the workspace-changed handling in overview
+                 * still sees animationInProgress = true.
+                 */
+                if (finished) {
+                    if (!newWs.active)
+                        newWs.activate(global.get_current_time());
+                    this._endTouchGesture();
+                }
+
+                stoppedCb(finished);
             },
         });
     }
@@ -1030,21 +964,19 @@ export class WorkspacesDisplay extends St.Widget {
             primaryWorkspace.visible = visible;
     }
 
-    prepareToEnterOverview() {
-        this.show();
+    vfunc_show() {
         this._updateWorkspacesViews();
 
         Main.overview.connectObject(
             'windows-restacked', this._onRestacked.bind(this),
             'scroll-event', this._onScrollEvent.bind(this), this);
+
+        super.vfunc_show();
     }
 
     prepareToLeaveOverview() {
         for (let i = 0; i < this._workspacesViews.length; i++)
             this._workspacesViews[i].prepareToLeaveOverview();
-
-        this._leavingOverview = true;
-        this._updateSwipeTracker();
     }
 
     vfunc_hide() {
@@ -1054,8 +986,6 @@ export class WorkspacesDisplay extends St.Widget {
         for (let i = 0; i < this._workspacesViews.length; i++)
             this._workspacesViews[i].destroy();
         this._workspacesViews = [];
-
-        this._leavingOverview = false;
 
         super.vfunc_hide();
     }
@@ -1078,6 +1008,10 @@ export class WorkspacesDisplay extends St.Widget {
 
                 view.visible = this._primaryVisible;
                 this.bind_property('opacity', view, 'opacity', GObject.BindingFlags.SYNC_CREATE);
+                view.connect('workspace-size-changed', (v, newWidth) => {
+                    if (this._activeTracker)
+                        this._activeTracker.distance = newWidth;
+                });
                 this.add_child(view);
             } else {
                 view = new SecondaryMonitorDisplay(i,

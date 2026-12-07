@@ -707,7 +707,7 @@ class ControlsManager extends St.Widget {
 
     prepareToEnterOverview() {
         this._searchController.prepareToEnterOverview();
-        this._workspacesDisplay.prepareToEnterOverview();
+        this._workspacesDisplay.show();
     }
 
     prepareToLeaveOverview() {
@@ -754,8 +754,7 @@ class ControlsManager extends St.Widget {
         return this.layoutManager.getWorkspacesBoxForState(state);
     }
 
-    gestureBegin(tracker) {
-        const baseDistance = global.screen_height;
+    overviewGestureBegin(tracker) {
         const progress = this._stateAdjustment.value;
         const points = [
             ControlsState.HIDDEN,
@@ -763,22 +762,51 @@ class ControlsManager extends St.Widget {
             ControlsState.APP_GRID,
         ];
 
+        let wasEasingTo = null;
+        let cancelProgress = Math.round(progress);
         const transition = this._stateAdjustment.get_transition('value');
-        const cancelProgress = transition
-            ? transition.get_interval().peek_final_value()
-            : Math.round(progress);
-        this._stateAdjustment.remove_transition('value');
+        if (transition) {
+            wasEasingTo = cancelProgress = transition.get_interval().peek_final_value();
+            this._stateAdjustment.remove_transition('value');
+        }
 
-        tracker.confirmSwipe(baseDistance, points, progress, cancelProgress);
+        const hiddenBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.HIDDEN);
+        const windowPickerBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.WINDOW_PICKER);
+        const appGridBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.APP_GRID);
+
+        const distanceHiddenToWindowPicker = Math.abs(hiddenBox.y2 - windowPickerBox.y2);
+        const distanceWindowPickerToAppGrid = Math.abs(windowPickerBox.y2 - appGridBox.y2);
+
+        const distance = progress > ControlsState.WINDOW_PICKER
+            ? distanceWindowPickerToAppGrid : distanceHiddenToWindowPicker;
+
+        tracker.confirmSwipe(distance, points, progress, cancelProgress, wasEasingTo);
         this.prepareToEnterOverview();
         this._stateAdjustment.gestureInProgress = true;
     }
 
-    gestureProgress(progress) {
+    overviewGestureProgress(tracker, progress) {
+        const oldProgress = this._stateAdjustment.value;
+
+        if ((oldProgress >= ControlsState.WINDOW_PICKER &&
+             progress < ControlsState.WINDOW_PICKER) ||
+             oldProgress <= ControlsState.WINDOW_PICKER &&
+             progress > ControlsState.WINDOW_PICKER) {
+            const hiddenBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.HIDDEN);
+            const windowPickerBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.WINDOW_PICKER);
+            const appGridBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.APP_GRID);
+
+            const distanceHiddenToWindowPicker = Math.abs(hiddenBox.y2 - windowPickerBox.y2);
+            const distanceWindowPickerToAppGrid = Math.abs(windowPickerBox.y2 - appGridBox.y2);
+
+            tracker.distance = progress > ControlsState.WINDOW_PICKER
+                ? distanceWindowPickerToAppGrid : distanceHiddenToWindowPicker;
+        }
+
         this._stateAdjustment.value = progress;
     }
 
-    gestureEnd(target, duration, onComplete) {
+    overviewGestureEnd(target, duration, onStopped) {
         if (target === ControlsState.HIDDEN)
             this.prepareToLeaveOverview();
 
@@ -788,11 +816,44 @@ class ControlsManager extends St.Widget {
         this._stateAdjustment.remove_transition('value');
         this._stateAdjustment.ease(target, {
             duration,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            onComplete,
+            mode: Clutter.AnimationMode.EASE_OUT_EXPO,
+            onStopped,
         });
 
         this._stateAdjustment.gestureInProgress = false;
+    }
+
+    workspacesGestureBegin(tracker, monitor) {
+        this._searchController.prepareToEnterOverview();
+        this._workspacesDisplay.show();
+        this._workspacesDisplay.workspacesGestureBegin(tracker, monitor);
+    }
+
+    workspacesGestureProgress(tracker, progress) {
+        this._workspacesDisplay.workspacesGestureUpdate(tracker, progress);
+    }
+
+    workspacesGestureEnd(tracker, duration, endProgress, onStopped) {
+        this._workspacesDisplay.workspacesGestureEnd(tracker, duration, endProgress, onStopped);
+    }
+
+    switchToActiveWorkspace(animate, stoppedCb = () => {}) {
+        const { workspaceManager } = global;
+        const active = workspaceManager.get_active_workspace_index();
+
+        this._searchController.prepareToEnterOverview();
+        this._workspacesDisplay.show();
+
+        this._workspaceAdjustment.remove_transition('value');
+        this._workspaceAdjustment.ease(active, {
+            duration: animate ? 250 : 0,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onStopped: stoppedCb,
+        });
+    }
+
+    cancelSwitchToActiveWorkspace() {
+        this._workspaceAdjustment.remove_transition('value');
     }
 
     async runStartupAnimation() {

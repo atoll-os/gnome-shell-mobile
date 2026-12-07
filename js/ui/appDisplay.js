@@ -710,14 +710,20 @@ var BaseAppView = GObject.registerClass({
             return;
 
         const adjustment = this._adjustment;
-        adjustment.remove_transition('value');
+        let wasEasingTo = null;
+        const transition = adjustment.get_transition('value');
+        if (transition) {
+            wasEasingTo = transition.get_interval().peek_final_value() /
+                adjustment.page_size;
+            adjustment.remove_transition('value');
+        }
 
         const progress = adjustment.value / adjustment.page_size;
         const points = Array.from({length: this._grid.nPages}, (v, i) => i);
         const size = tracker.orientation === Clutter.Orientation.VERTICAL
             ? this._grid.allocation.get_height() : this._grid.allocation.get_width();
 
-        tracker.confirmSwipe(size, points, progress, Math.round(progress));
+        tracker.confirmSwipe(size, points, progress, Math.round(progress), wasEasingTo);
     }
 
     _swipeUpdate(tracker, progress) {
@@ -725,13 +731,14 @@ var BaseAppView = GObject.registerClass({
         adjustment.value = progress * adjustment.page_size;
     }
 
-    _swipeEnd(tracker, duration, endProgress) {
+    _swipeEnd(tracker, duration, endProgress, endCb) {
         const adjustment = this._adjustment;
         const value = endProgress * adjustment.page_size;
 
         adjustment.ease(value, {
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             duration,
+            onStopped: endCb,
             onComplete: () => this.goToPage(endProgress, false),
         });
     }
@@ -2971,7 +2978,11 @@ export const AppIcon = GObject.registerClass({
         this._updateRunningStyle();
 
         const longPressGesture = new Clutter.LongPressGesture();
-        longPressGesture.connect('recognize', () => this.popupMenu());
+        longPressGesture.connect('recognize', () => this.popupMenu(false));
+        longPressGesture.connect('end', () => {
+            this._menu.modal = true;
+        });
+        longPressGesture.connect('cancel', () => this._menu.close(true));
         this.add_action(longPressGesture);
 
         const rightClickGesture = new Clutter.ClickGesture({
@@ -3020,7 +3031,7 @@ export const AppIcon = GObject.registerClass({
         return this.app.get_id();
     }
 
-    popupMenu() {
+    popupMenu(takeGrab = true) {
         this.setForcedHighlight(true);
 
         if (!this._menu) {
@@ -3042,6 +3053,7 @@ export const AppIcon = GObject.registerClass({
 
         this.emit('menu-state-changed', true);
 
+        this._menu.modal = takeGrab;
         this._menu.open();
         this.emit('sync-tooltip');
 
