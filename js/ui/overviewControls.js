@@ -7,8 +7,11 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as AppDisplay from './appDisplay.js';
+import * as Background from './background.js';
 import * as Dash from './dash.js';
+import * as Layout from './layout.js';
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 import * as Overview from './overview.js';
 import * as Search from './search.js';
 import * as SearchController from './searchController.js';
@@ -19,7 +22,7 @@ import * as WorkspacesView from './workspacesView.js';
 
 import {STARTUP_ANIMATION_TIME} from './layout.js';
 
-export const SMALL_WORKSPACE_RATIO = 0.18;
+export const SMALL_WORKSPACE_RATIO = 0.25;
 const DASH_MAX_HEIGHT_RATIO = 0.16;
 const VERTICAL_SPACING_RATIO = 0.02;
 const THUMBNAILS_SPACING_ADJUSTMENT_TOP = 0.6;
@@ -39,7 +42,7 @@ export const ControlsState = {
 const ControlsManagerLayout = GObject.registerClass(
 class ControlsManagerLayout extends Clutter.LayoutManager {
     _init(searchEntry, appDisplay, workspacesDisplay, workspacesThumbnails,
-        searchController, dash, stateAdjustment) {
+        searchController, dash, stateAdjustment, background) {
         super._init();
 
         this._appDisplay = appDisplay;
@@ -49,9 +52,12 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
         this._searchEntry = searchEntry;
         this._searchController = searchController;
         this._dash = dash;
+        this._background = background;
 
         this._cachedWorkspaceBoxes = new Map();
         this._postAllocationCallbacks = [];
+
+        this.empty = false;
 
         stateAdjustment.connectObject('notify::value',
             () => this.layout_changed(), this);
@@ -79,58 +85,114 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
     }
 
     _computeWorkspacesBoxForState(state, box, searchHeight, dashHeight, thumbnailsHeight, spacing) {
-        const workspaceBox = box.copy();
-        const [width, height] = workspaceBox.get_size();
+        const [width, height] = box.get_size();
         const {y1: startY} = this._workAreaBox;
-        const {expandFraction} = this._workspacesThumbnails;
+        const expandFraction = this._workspacesThumbnails.visible
+            ? this._workspacesThumbnails.expandFraction : 0;
 
-        switch (state) {
-        case ControlsState.HIDDEN:
-            workspaceBox.set_origin(...this._workAreaBox.get_origin());
-            workspaceBox.set_size(...this._workAreaBox.get_size());
-            break;
-        case ControlsState.WINDOW_PICKER:
-            workspaceBox.set_origin(0,
-                startY + searchHeight + Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_TOP) +
-                thumbnailsHeight + Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_BOTTOM) * expandFraction);
-            workspaceBox.set_size(width,
-                height -
-                dashHeight - spacing -
-                searchHeight - Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_TOP) -
-                thumbnailsHeight - Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_BOTTOM) * expandFraction);
-            break;
-        case ControlsState.APP_GRID:
-            workspaceBox.set_origin(0, startY + searchHeight + spacing);
-            workspaceBox.set_size(
+        if (Main.layoutManager.size_class === SizeClass.XSMALL) {
+            const hiddenStateBox = new Clutter.ActorBox();
+            const appGridStateBox = new Clutter.ActorBox();
+
+            hiddenStateBox.set_origin(...this._workAreaBox.get_origin());
+            hiddenStateBox.set_size(this._workAreaBox.get_width(), this._workAreaBox.get_height() + Main.layoutManager.bottomPanelBox.height);
+
+            appGridStateBox.set_origin(0, startY + searchHeight + spacing);
+            appGridStateBox.set_size(
                 width,
                 Math.round(height * SMALL_WORKSPACE_RATIO));
-            break;
-        }
 
-        return workspaceBox;
+            switch (state) {
+            case ControlsState.HIDDEN:
+                return hiddenStateBox;
+            case ControlsState.WINDOW_PICKER:
+                return hiddenStateBox.interpolate(appGridStateBox, 0.5);
+            case ControlsState.APP_GRID:
+                return appGridStateBox;
+            }
+
+            return hiddenStateBox;
+        } else {
+            const workspaceBox = new Clutter.ActorBox();
+
+            switch (state) {
+            case ControlsState.HIDDEN:
+                workspaceBox.set_origin(...this._workAreaBox.get_origin());
+                workspaceBox.set_size(this._workAreaBox.get_width(), this._workAreaBox.get_height() + Main.layoutManager.bottomPanelBox.height);
+                break;
+            case ControlsState.WINDOW_PICKER:
+                workspaceBox.set_origin(0,
+                    startY + searchHeight + Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_TOP) +
+                    thumbnailsHeight + Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_BOTTOM) * expandFraction);
+                workspaceBox.set_size(width,
+                    height -
+                    (dashHeight > 0 ? dashHeight + spacing : 0) -
+                    searchHeight - Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_TOP) -
+                    thumbnailsHeight - Math.round(spacing * THUMBNAILS_SPACING_ADJUSTMENT_BOTTOM) * expandFraction);
+                break;
+            case ControlsState.APP_GRID:
+                workspaceBox.set_origin(0, startY + searchHeight + spacing);
+                workspaceBox.set_size(
+                    width,
+                    Math.round(height * SMALL_WORKSPACE_RATIO));
+                break;
+            }
+
+            return workspaceBox;
+        }
     }
 
     _getAppDisplayBoxForState(state, box, searchHeight, dashHeight, workspacesBox, spacing) {
         const [width, height] = box.get_size();
         const {y1: startY} = this._workAreaBox;
+
         const appDisplayBox = new Clutter.ActorBox();
 
-        switch (state) {
-        case ControlsState.HIDDEN:
-        case ControlsState.WINDOW_PICKER:
-            appDisplayBox.set_origin(0, box.y2);
-            break;
-        case ControlsState.APP_GRID:
-            appDisplayBox.set_origin(0,
-                startY + searchHeight + spacing + workspacesBox.get_height() + spacing);
-            break;
-        }
-
-        appDisplayBox.set_size(width,
-            height -
+        if (this.empty) {
+            appDisplayBox.set_size(width,
+                height -
+            searchHeight - spacing -
+            workspacesBox.get_height() * 0.8 -
+            (dashHeight > 0 ? dashHeight + spacing : 0));
+        } else {
+            appDisplayBox.set_size(width,
+                height -
             searchHeight - spacing -
             workspacesBox.get_height() - spacing -
-            dashHeight - spacing);
+            (dashHeight > 0 ? dashHeight + spacing : 0));
+        }
+
+        if (Main.layoutManager.size_class === SizeClass.XSMALL) {
+            const hiddenStateBox = appDisplayBox.copy();
+            const appGridStateBox = appDisplayBox.copy();
+
+            hiddenStateBox.set_origin(0, box.y2);
+            if (this.empty) {
+                appGridStateBox.set_origin(0,
+                    startY + searchHeight + spacing + workspacesBox.get_height() * 0.8);
+            } else {
+                appGridStateBox.set_origin(0,
+                    startY + searchHeight + spacing + workspacesBox.get_height() + spacing);
+            }
+
+            switch (state) {
+            case ControlsState.HIDDEN:
+            case ControlsState.WINDOW_PICKER:
+            case ControlsState.APP_GRID:
+                return appGridStateBox;
+            }
+        } else {
+            switch (state) {
+            case ControlsState.HIDDEN:
+            case ControlsState.WINDOW_PICKER:
+                appDisplayBox.set_origin(0, box.y2);
+                break;
+            case ControlsState.APP_GRID:
+                appDisplayBox.set_origin(0,
+                    startY + searchHeight + spacing + workspacesBox.get_height() + spacing);
+                break;
+            }
+        }
 
         return appDisplayBox;
     }
@@ -164,23 +226,39 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
 
         // Search entry
         const [searchHeight] = this._searchEntry.get_preferred_height(width);
-        childBox.set_origin(0, startY);
+        if (this.empty) {
+            if (this._searchEntry.child.text.length > 0)
+                childBox.set_origin(0, startY);
+            else
+                childBox.set_origin(0, startY + spacing * 4.5);
+        } else {
+            childBox.set_origin(0, startY);
+        }
         childBox.set_size(width, searchHeight);
-        this._searchEntry.allocate(childBox);
 
-        availableHeight -= searchHeight + spacing;
+        this._searchEntry.save_easing_state();
+        this._searchEntry.allocate(childBox);
+        this._searchEntry.restore_easing_state();
+        if (this.empty)
+            availableHeight -= searchHeight + spacing;
+        else
+            availableHeight -= searchHeight + spacing;
+
 
         // Dash
-        const maxDashHeight = Math.round(box.get_height() * DASH_MAX_HEIGHT_RATIO);
-        this._dash.setMaxSize(width, maxDashHeight);
+        let dashHeight = 0;
+        if (this._dash.visible) {
+            const maxDashHeight = Math.round(box.get_height() * DASH_MAX_HEIGHT_RATIO);
+            this._dash.setMaxSize(width, maxDashHeight);
 
-        let [, dashHeight] = this._dash.get_preferred_height(width);
-        dashHeight = Math.min(dashHeight, maxDashHeight);
-        childBox.set_origin(0, startY + height - dashHeight);
-        childBox.set_size(width, dashHeight);
-        this._dash.allocate(childBox);
+            [, dashHeight] = this._dash.get_preferred_height(width);
+            dashHeight = Math.min(dashHeight, maxDashHeight);
+            childBox.set_origin(0, startY + height - dashHeight);
+            childBox.set_size(width, dashHeight);
+            this._dash.allocate(childBox);
 
-        availableHeight -= dashHeight + spacing;
+            availableHeight -= dashHeight + spacing;
+        }
 
         // Workspace Thumbnails
         let thumbnailsHeight = 0;
@@ -215,7 +293,10 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
             workspacesBox = initialBox.interpolate(finalBox, transitionParams.progress);
         }
 
-        this._workspacesDisplay.allocate(workspacesBox);
+        if (this.empty)
+            this._workspacesDisplay.allocate(new Clutter.ActorBox());
+        else
+            this._workspacesDisplay.allocate(workspacesBox);
 
         // AppDisplay
         if (this._appDisplay.visible) {
@@ -244,6 +325,9 @@ class ControlsManagerLayout extends Clutter.LayoutManager {
         childBox.set_size(width, availableHeight);
 
         this._searchController.allocate(childBox);
+
+        box.y1 -= startY;
+        this._background.allocate(box);
 
         this._runPostAllocation();
     }
@@ -334,12 +418,25 @@ class ControlsManager extends St.Widget {
             can_focus: true,
         });
         this._searchEntry.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);
+        this._searchEntry.connect('primary-icon-clicked', () => {
+            this._searchEntry.grab_key_focus();
+        });
+        const searchClickGesture = new Clutter.ClickGesture();
+        searchClickGesture.connect('recognize', () => {
+            this._searchEntry.grab_key_focus();
+        });
+        this._searchEntry.add_action(searchClickGesture);
         this._searchEntryBin = new St.Bin({
             child: this._searchEntry,
             x_align: Clutter.ActorAlign.CENTER,
         });
 
         this.dash = new Dash.Dash();
+        Main.layoutManager.bind_property_full('size-class',
+            this.dash, 'visible',
+            GObject.BindingFlags.SYNC_CREATE,
+            (_bind, sizeClass) => [true, sizeClass !== SizeClass.XSMALL],
+            null);
 
         this._workspaceAdjustment = Main.createWorkspacesAdjustment(this);
 
@@ -358,7 +455,6 @@ class ControlsManager extends St.Widget {
         this._thumbnailsBox = new WorkspaceThumbnail.ThumbnailsBox(
             this._workspaceAdjustment, Main.layoutManager.primaryIndex);
         this._thumbnailsBox.connectObject('notify::should-show', () => {
-            this._thumbnailsBox.show();
             this._thumbnailsBox.ease_property('expand-fraction',
                 this._thumbnailsBox.should_show ? 1 : 0, {
                     duration: SIDE_CONTROLS_ANIMATION_TIME,
@@ -366,6 +462,7 @@ class ControlsManager extends St.Widget {
                     onComplete: () => this._updateThumbnailsBox(),
                 });
         }, this);
+        Main.layoutManager.connect('notify::size-class', () => this._updateThumbnailsBox());
 
         this._workspacesDisplay = new WorkspacesView.WorkspacesDisplay(
             this,
@@ -373,6 +470,28 @@ class ControlsManager extends St.Widget {
             this._stateAdjustment);
         this._appDisplay = new AppDisplay.AppDisplay();
 
+        const wallpaper = new Clutter.Actor();
+        wallpaper.add_constraint(new Layout.MonitorConstraint({primary: true}));
+        Main.wm.workspaceTracker.bind_property('single-window-workspaces',
+            wallpaper, 'visible',
+            GObject.BindingFlags.SYNC_CREATE);
+
+        const updateBgManager = () => {
+            this._bgManager?.destroy();
+            if (Main.layoutManager.primaryIndex === -1)
+                return;
+
+            this._bgManager = new Background.BackgroundManager({
+                container: wallpaper,
+                monitorIndex: Main.layoutManager.primaryIndex,
+                controlPosition: false,
+            });
+        };
+        updateBgManager();
+
+        Main.layoutManager.connectObject('monitors-changed', updateBgManager, this);
+
+        this.add_child(wallpaper);
         this.add_child(this._searchEntryBin);
         this.add_child(this._appDisplay);
         this.add_child(this.dash);
@@ -389,7 +508,8 @@ class ControlsManager extends St.Widget {
             this._thumbnailsBox,
             this._searchController,
             this.dash,
-            this._stateAdjustment);
+            this._stateAdjustment,
+            wallpaper);
 
         this.dash.showAppsButton.connectObject('notify::checked',
             () => this._onShowAppsButtonToggled(), this);
@@ -442,6 +562,9 @@ class ControlsManager extends St.Widget {
                 Main.overview.toggle();
         }, this);
 
+        Main.wm.workspaceTracker.connect('notify::zero-open-windows', () =>
+            this._emptyStateMaybeChanged(true));
+
         Main.wm.addKeybinding(
             'toggle-application-view',
             new Gio.Settings({schema_id: WindowManager.SHELL_KEYBINDINGS_SCHEMA}),
@@ -461,6 +584,7 @@ class ControlsManager extends St.Widget {
             Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
             () => this._shiftState(Meta.MotionDirection.DOWN));
 
+        this._emptyStateMaybeChanged(true);
         this._update();
 
         this.connect('destroy', this._onDestroy.bind(this));
@@ -491,16 +615,8 @@ class ControlsManager extends St.Widget {
         this.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
     }
 
-    _getFitModeForState(state) {
-        switch (state) {
-        case ControlsState.HIDDEN:
-        case ControlsState.WINDOW_PICKER:
-            return WorkspacesView.FitMode.SINGLE;
-        case ControlsState.APP_GRID:
-            return WorkspacesView.FitMode.ALL;
-        default:
-            return WorkspacesView.FitMode.SINGLE;
-        }
+    _getFitModeForState(_state) {
+        return WorkspacesView.FitMode.SINGLE;
     }
 
     _getThumbnailsBoxParams() {
@@ -546,7 +662,9 @@ class ControlsManager extends St.Widget {
         const {searchActive} = this._searchController;
         const [opacity, scale, translationY] = this._getThumbnailsBoxParams();
 
-        const thumbnailsBoxVisible = shouldShow && !searchActive && opacity !== 0;
+        const thumbnailsBoxVisible = Main.layoutManager.size_class !== SizeClass.XSMALL &&
+            shouldShow && !searchActive && opacity !== 0;
+
         if (thumbnailsBoxVisible) {
             this._thumbnailsBox.opacity = 0;
             this._thumbnailsBox.visible = thumbnailsBoxVisible;
@@ -581,7 +699,8 @@ class ControlsManager extends St.Widget {
         const state = Math.max(initialState, finalState);
 
         this._appDisplay.visible =
-            state > ControlsState.WINDOW_PICKER &&
+            (Main.layoutManager.size_class === SizeClass.XSMALL ||
+                state > ControlsState.WINDOW_PICKER) &&
             !this._searchController.searchActive;
     }
 
@@ -606,11 +725,15 @@ class ControlsManager extends St.Widget {
     _onSearchChanged() {
         const {searchActive} = this._searchController;
 
+        this.queue_relayout();
+
         if (!searchActive) {
+            this.remove_style_class_name('search-active');
             this._updateAppDisplayVisibility();
             this._workspacesDisplay.reactive = true;
             this._workspacesDisplay.setPrimaryWorkspaceVisible(true);
         } else {
+            this.add_style_class_name('search-active');
             this._searchController.show();
         }
 
@@ -706,8 +829,7 @@ class ControlsManager extends St.Widget {
     }
 
     prepareToEnterOverview() {
-        this._searchController.prepareToEnterOverview();
-        this._workspacesDisplay.prepareToEnterOverview();
+        this._workspacesDisplay.show();
     }
 
     prepareToLeaveOverview() {
@@ -717,6 +839,8 @@ class ControlsManager extends St.Widget {
 
     animateToOverview(state, callback) {
         this._ignoreShowAppsButtonToggle = true;
+
+        this._emptyStateMaybeChanged(true);
 
         this._stateAdjustment.value = ControlsState.HIDDEN;
         this._stateAdjustment.ease(state, {
@@ -754,31 +878,62 @@ class ControlsManager extends St.Widget {
         return this.layoutManager.getWorkspacesBoxForState(state);
     }
 
-    gestureBegin(tracker) {
-        const baseDistance = global.screen_height;
+    overviewGestureBegin(tracker) {
         const progress = this._stateAdjustment.value;
-        const points = [
+        const points = Main.layoutManager.size_class === SizeClass.XSMALL ? [
+            ControlsState.HIDDEN,
+            ControlsState.APP_GRID,
+        ] : [
             ControlsState.HIDDEN,
             ControlsState.WINDOW_PICKER,
             ControlsState.APP_GRID,
         ];
 
+        let wasEasingTo = null;
+        let cancelProgress = Math.round(progress);
         const transition = this._stateAdjustment.get_transition('value');
-        const cancelProgress = transition
-            ? transition.get_interval().peek_final_value()
-            : Math.round(progress);
-        this._stateAdjustment.remove_transition('value');
+        if (transition) {
+            wasEasingTo = cancelProgress = transition.get_interval().peek_final_value();
+            this._stateAdjustment.remove_transition('value');
+        }
 
-        tracker.confirmSwipe(baseDistance, points, progress, cancelProgress);
+        const hiddenBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.HIDDEN);
+        const windowPickerBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.WINDOW_PICKER);
+        const appGridBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.APP_GRID);
+
+        const distanceHiddenToWindowPicker = Math.abs(hiddenBox.y2 - windowPickerBox.y2);
+        const distanceWindowPickerToAppGrid = Math.abs(windowPickerBox.y2 - appGridBox.y2);
+
+        const distance = progress > ControlsState.WINDOW_PICKER
+            ? distanceWindowPickerToAppGrid : distanceHiddenToWindowPicker;
+
+        tracker.confirmSwipe(distance, points, progress, cancelProgress, wasEasingTo);
         this.prepareToEnterOverview();
         this._stateAdjustment.gestureInProgress = true;
     }
 
-    gestureProgress(progress) {
+    overviewGestureProgress(tracker, progress) {
+        const oldProgress = this._stateAdjustment.value;
+
+        if ((oldProgress >= ControlsState.WINDOW_PICKER &&
+             progress < ControlsState.WINDOW_PICKER) ||
+             oldProgress <= ControlsState.WINDOW_PICKER &&
+             progress > ControlsState.WINDOW_PICKER) {
+            const hiddenBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.HIDDEN);
+            const windowPickerBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.WINDOW_PICKER);
+            const appGridBox = this.layoutManager.getWorkspacesBoxForState(ControlsState.APP_GRID);
+
+            const distanceHiddenToWindowPicker = Math.abs(hiddenBox.y2 - windowPickerBox.y2);
+            const distanceWindowPickerToAppGrid = Math.abs(windowPickerBox.y2 - appGridBox.y2);
+
+            tracker.distance = progress > ControlsState.WINDOW_PICKER
+                ? distanceWindowPickerToAppGrid : distanceHiddenToWindowPicker;
+        }
+
         this._stateAdjustment.value = progress;
     }
 
-    gestureEnd(target, duration, onComplete) {
+    overviewGestureEnd(target, duration, onStopped) {
         if (target === ControlsState.HIDDEN)
             this.prepareToLeaveOverview();
 
@@ -788,11 +943,58 @@ class ControlsManager extends St.Widget {
         this._stateAdjustment.remove_transition('value');
         this._stateAdjustment.ease(target, {
             duration,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            onComplete,
+            mode: Clutter.AnimationMode.EASE_OUT_EXPO,
+            onStopped,
         });
 
         this._stateAdjustment.gestureInProgress = false;
+    }
+
+    workspacesGestureBegin(tracker, monitor) {
+        this._workspacesDisplay.show();
+
+        this._emptyStateMaybeChanged(true);
+
+        this._workspacesDisplay.workspacesGestureBegin(tracker, monitor);
+    }
+
+    workspacesGestureProgress(tracker, progress) {
+        this._workspacesDisplay.workspacesGestureUpdate(tracker, progress);
+    }
+
+    workspacesGestureEnd(tracker, duration, endProgress, onStopped) {
+        this._workspacesDisplay.workspacesGestureEnd(tracker, duration, endProgress, onStopped);
+    }
+
+    switchToActiveWorkspace(animate, stoppedCb = () => {}) {
+        const {workspaceManager} = global;
+        const active = workspaceManager.get_active_workspace_index();
+
+        this._workspacesDisplay.show();
+
+        this._workspaceAdjustment.remove_transition('value');
+        this._workspaceAdjustment.ease(active, {
+            duration: animate ? 250 : 0,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onStopped: stoppedCb,
+        });
+    }
+
+    cancelSwitchToActiveWorkspace() {
+        this._workspaceAdjustment.remove_transition('value');
+    }
+
+    _emptyStateMaybeChanged(allowMovingToNonEmpty) {
+        if (!Main.wm.workspaceTracker.singleWindowWorkspaces)
+            return;
+
+        if (Main.wm.workspaceTracker.zeroOpenWindows) {
+            this.add_style_class_name('empty');
+            this.layout_manager.empty = true;
+        } else if (allowMovingToNonEmpty) {
+            this.remove_style_class_name('empty');
+            this.layout_manager.empty = false;
+        }
     }
 
     async runStartupAnimation() {
@@ -802,14 +1004,17 @@ class ControlsManager extends St.Widget {
 
         const startupPromises = [];
 
+        const initialState = Main.layoutManager.size_class === SizeClass.XSMALL
+            ? ControlsState.APP_GRID : ControlsState.WINDOW_PICKER;
+
         this._stateAdjustment.value = ControlsState.HIDDEN;
         startupPromises.push(
-            this._stateAdjustment.easeAsync(ControlsState.WINDOW_PICKER, {
+            this._stateAdjustment.easeAsync(initialState, {
                 duration: Overview.ANIMATION_TIME,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             }));
 
-        this.dash.showAppsButton.checked = false;
+        this.dash.showAppsButton.checked = initialState === ControlsState.APP_GRID;
         this._ignoreShowAppsButtonToggle = false;
 
         // Set the opacity here to avoid a 1-frame flicker

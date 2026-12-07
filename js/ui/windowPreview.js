@@ -28,6 +28,10 @@ const ICON_TITLE_SPACING = 6;
 
 export class WindowPreview extends Shell.WindowPreview {
     static [GObject.properties] = {
+        'overlay-hidden': GObject.ParamSpec.boolean(
+            'overlay-hidden', null, null,
+            GObject.ParamFlags.READWRITE,
+            false),
         'overlay-enabled': GObject.ParamSpec.boolean(
             'overlay-enabled', null, null,
             GObject.ParamFlags.READWRITE,
@@ -74,6 +78,7 @@ export class WindowPreview extends Shell.WindowPreview {
             accessible_role: Atk.Role.PUSH_BUTTON,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
             windowContainer,
+            style_class: 'window-preview',
         });
 
         windowContainer.connect('notify::scale-x',
@@ -120,6 +125,7 @@ export class WindowPreview extends Shell.WindowPreview {
 
         this._draggable = DND.makeDraggable(this, {
             restoreOnSuccess: true,
+            timeoutThreshold: 250,
             dragActorMaxSize: WINDOW_DND_SIZE,
             dragActorOpacity: DRAGGING_WINDOW_OPACITY,
         });
@@ -140,7 +146,6 @@ export class WindowPreview extends Shell.WindowPreview {
 
         longPressGesture.can_not_cancel(this._draggable.startGesture);
 
-        this._overlayEnabled = true;
         this._overlayShown = false;
         this._closeRequested = false;
         this._idleHideOverlayId = 0;
@@ -237,8 +242,10 @@ export class WindowPreview extends Shell.WindowPreview {
         this.add_child(this._icon);
         this.add_child(this._closeButton);
 
-        this._overviewAdjustment.connectObject(
-            'notify::value', () => this._updateIconScale(), this);
+        if (this._overviewAdjustment) {
+            this._overviewAdjustment.connectObject(
+                'notify::value', () => this._updateIconScale(), this);
+        }
         this._updateIconScale();
 
         this.connect('notify::realized', () => {
@@ -253,15 +260,22 @@ export class WindowPreview extends Shell.WindowPreview {
         motionController.connect('enter', () => this._onEnter());
         motionController.connect('leave', () => this._onLeave());
         this.add_action(motionController);
+
+        this.connect('notify::overlay-enabled', this._syncOverlay.bind(this));
+        this.connect('notify::overlay-hidden', this._syncOverlay.bind(this));
     }
 
     _updateIconScale() {
+        if (!this._overviewAdjustment)
+            return;
+
         const {ControlsState} = OverviewControls;
         const {currentState, initialState, finalState} =
             this._overviewAdjustment.getStateTransitionParams();
         const visible =
-            initialState === ControlsState.WINDOW_PICKER ||
-            finalState === ControlsState.WINDOW_PICKER;
+            this.overlayEnabled &&
+            (initialState === ControlsState.WINDOW_PICKER ||
+             finalState === ControlsState.WINDOW_PICKER);
         const scale = visible
             ? 1 - Math.abs(ControlsState.WINDOW_PICKER - currentState) : 0;
 
@@ -269,6 +283,13 @@ export class WindowPreview extends Shell.WindowPreview {
             scale_x: scale,
             scale_y: scale,
         });
+    }
+
+    _syncOverlay() {
+        if (!this.overlayEnabled || this.overlayHidden)
+            this.hideOverlay(false);
+        else if (this['has-pointer'] || global.stage.key_focus === this)
+            this.showOverlay(true);
     }
 
     _windowCanClose() {
@@ -286,6 +307,9 @@ export class WindowPreview extends Shell.WindowPreview {
     }
 
     overlapHeights() {
+        if (!this.overlayEnabled)
+            return [0, 0];
+
         const [, titleHeight] = this._title.get_preferred_height(-1);
 
         const topOverlap = 0;
@@ -303,6 +327,9 @@ export class WindowPreview extends Shell.WindowPreview {
         const topOversize = closeButtonHeight / 2;
         const bottomOversize = (1 - ICON_OVERLAP) * iconHeight;
 
+        if (!this.overlayEnabled)
+            return [0, bottomOversize];
+
         return [
             topOversize + activeExtraSize,
             bottomOversize + activeExtraSize,
@@ -310,6 +337,9 @@ export class WindowPreview extends Shell.WindowPreview {
     }
 
     chromeWidths() {
+        if (!this.overlayEnabled)
+            return [0, 0];
+
         const [, closeButtonWidth] = this._closeButton.get_preferred_width(-1);
         const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
         const activeExtraSize = WINDOW_ACTIVE_SIZE_INC * scaleFactor;
@@ -328,7 +358,7 @@ export class WindowPreview extends Shell.WindowPreview {
     }
 
     showOverlay(animate) {
-        if (!this._overlayEnabled)
+        if (!this.overlayEnabled || this.overlayHidden)
             return;
 
         if (this._overlayShown)
@@ -454,8 +484,10 @@ export class WindowPreview extends Shell.WindowPreview {
         const windows = this.window_container.layout_manager.get_windows();
 
         // Delete all windows, starting from the bottom-most (most-modal) one
-        for (const window of windows.reverse())
-            window.delete(global.get_current_time());
+        for (const window of windows.reverse()) {
+            if (window.can_close())
+                window.delete(global.get_current_time());
+        }
 
         this._closeRequested = true;
     }
@@ -504,23 +536,6 @@ export class WindowPreview extends Shell.WindowPreview {
             x: this._cachedBoundingBox.x + this._cachedBoundingBox.width / 2,
             y: this._cachedBoundingBox.y + this._cachedBoundingBox.height / 2,
         };
-    }
-
-    get overlayEnabled() {
-        return this._overlayEnabled;
-    }
-
-    set overlayEnabled(enabled) {
-        if (this._overlayEnabled === enabled)
-            return;
-
-        this._overlayEnabled = enabled;
-        this.notify('overlay-enabled');
-
-        if (!enabled)
-            this.hideOverlay(false);
-        else if (this['has-pointer'] || global.stage.key_focus === this)
-            this.showOverlay(true);
     }
 
     // Find the actor just below us, respecting reparenting done by DND code
@@ -669,5 +684,52 @@ export class WindowPreview extends Shell.WindowPreview {
             this.showOverlay(true);
 
         this.emit('drag-end');
+    }
+
+    _panMayRecognize(gesture) {
+        const delta = gesture.get_centroid(null).y - gesture.get_begin_centroid(null).y;
+
+        return delta < 0;
+    }
+
+    _panRecognize(_gesture) {
+        this.remove_transition('translation-y');
+        this.remove_transition('opacity');
+
+        this._panHeight = this.get_transformed_extents().size.height;
+    }
+
+    _panUpdate(gesture) {
+        const latestDeltaVec = gesture.get_delta();
+        this.translation_y += latestDeltaVec.get_y();
+        if (this.translation_y > 0)
+            this.translation_y = 0;
+
+        this.opacity = 255 * (1 - Math.min(Math.abs(this.translation_y / this._panHeight), 1));
+    }
+
+    _panEnd(gesture) {
+        const velocityY = gesture.get_velocity().get_y();
+        const remainingHeight = this._panHeight - Math.abs(this.translation_y);
+
+        if (velocityY < -0.9 || (remainingHeight < this._panHeight / 2 && velocityY < -0.5) || remainingHeight <= 0) {
+            this.ease({
+                translation_y: -this._panHeight,
+                opacity: 0,
+                duration: Math.clamp(Math.abs(velocityY) / remainingHeight, 100, 350),
+                mode: Clutter.AnimationMode.LINEAR,
+                onComplete: () => this._deleteAll(),
+            });
+        } else {
+            this.ease({
+                translation_y: 0,
+                opacity: 255,
+                duration: Math.clamp((1 - (remainingHeight / this._panHeight)) * 250, 100, 350),
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        }
+    }
+
+    _panCancel(_gesture) {
     }
 }

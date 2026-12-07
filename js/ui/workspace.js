@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Gio from 'gi://Gio';
 import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -9,6 +10,8 @@ import St from 'gi://St';
 import * as Background from './background.js';
 import * as DND from './dnd.js';
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
+import * as Overview from './overview.js';
 import * as OverviewControls from './overviewControls.js';
 import * as Params from '../misc/params.js';
 
@@ -364,7 +367,7 @@ class UnalignedLayoutStrategy extends LayoutStrategy {
                 const cloneWidth = window.boundingBox.width * s;
                 const cloneHeight = window.boundingBox.height * s;
 
-                let cloneX = x + (cellWidth - cloneWidth) / 2;
+                const cloneX = x + (cellWidth - cloneWidth) / 2;
                 let cloneY;
 
                 // If there's only one row, align windows vertically centered inside the row
@@ -373,10 +376,6 @@ class UnalignedLayoutStrategy extends LayoutStrategy {
                 // If there are multiple rows, align windows to the bottom edge of the row
                 else
                     cloneY = rowY + rowHeight - cellHeight;
-
-                // Align with the pixel grid to prevent blurry windows at scale = 1
-                cloneX = Math.floor(cloneX);
-                cloneY = Math.floor(cloneY);
 
                 slots.push([cloneX, cloneY, cloneWidth, cloneHeight, window]);
                 x += cellWidth + this._columnSpacing;
@@ -570,16 +569,8 @@ export const WorkspaceLayout = GObject.registerClass({
         return this._layoutStrategy.computeWindowSlots(this._layout, availArea);
     }
 
-    _getAdjustedWorkarea(container) {
-        const workarea = this._workarea.copy();
-
-        if (container instanceof St.Widget) {
-            const themeNode = container.get_theme_node();
-            workarea.width -= themeNode.get_horizontal_padding();
-            workarea.height -= themeNode.get_vertical_padding();
-        }
-
-        return workarea;
+    _getAdjustedWorkarea(_container) {
+        return this._workarea.copy();
     }
 
     _syncWorkareaTracking() {
@@ -604,83 +595,63 @@ export const WorkspaceLayout = GObject.registerClass({
         this._stateAdjustment.actor = container;
     }
 
-    vfunc_get_preferred_width(container, forHeight) {
+    vfunc_get_preferred_width(container, _forHeight) {
         const workarea = this._getAdjustedWorkarea(container);
-        if (forHeight === -1)
-            return [0, workarea.width];
-
-        const workAreaAspectRatio = workarea.width / workarea.height;
-        const widthPreservingAspectRatio = forHeight * workAreaAspectRatio;
-
-        return [0, widthPreservingAspectRatio];
+        return [0, workarea.width];
     }
 
-    vfunc_get_preferred_height(container, forWidth) {
+    vfunc_get_preferred_height(container, _forWidth) {
         const workarea = this._getAdjustedWorkarea(container);
-        if (forWidth === -1)
-            return [0, workarea.height];
-
-        const workAreaAspectRatio = workarea.width / workarea.height;
-        const heightPreservingAspectRatio = forWidth / workAreaAspectRatio;
-
-        return [0, heightPreservingAspectRatio];
+        return [0, workarea.height];
     }
 
     vfunc_allocate(container, box) {
         const containerBox = container.allocation;
         const [containerWidth, containerHeight] = containerBox.get_size();
-        const containerAllocationChanged =
-            this._lastBox === null || !this._lastBox.equal(containerBox);
 
-        // If the containers size changed, we can no longer keep around
-        // the old windowSlots, so we must unfreeze the layout.
-        //
-        // However, if the overview animation is in progress, don't unfreeze
-        // the layout. This is needed to prevent windows "snapping" to their
-        // new positions during the overview closing animation when the
-        // allocation subtly expands every frame.
-        if (this._layoutFrozen && containerAllocationChanged && !Main.overview.animationInProgress) {
-            this._layoutFrozen = false;
-            this.notify('layout-frozen');
-        }
+        let containerAllocationChanged, inSessionTransition;
 
-        const {ControlsState} = OverviewControls;
-        const {currentState} =
-            this._overviewAdjustment.getStateTransitionParams();
-        const inSessionTransition = currentState <= ControlsState.WINDOW_PICKER;
-
-        const window = this._sortedWindows[0];
-
-        if (inSessionTransition || !window) {
-            container.remove_clip();
+        if (Main.layoutManager.size_class === SizeClass.XSMALL) {
+            container.clip_to_allocation = true;
         } else {
-            const [, bottomOversize] = window.chromeHeights();
-            const [containerX, containerY] = containerBox.get_origin();
+            containerAllocationChanged =
+                this._lastBox === null || !this._lastBox.equal(containerBox);
 
-            const extraHeightProgress =
-                currentState - OverviewControls.ControlsState.WINDOW_PICKER;
-
-            const extraClipHeight = bottomOversize * (1 - extraHeightProgress);
-
-            container.set_clip(containerX, containerY,
-                containerWidth, containerHeight + extraClipHeight);
-        }
-
-        let layoutChanged = false;
-        if (!this._layoutFrozen || !this._lastBox) {
-            if (this._needsLayout) {
-                this._layout = this._createBestLayout(this._workarea);
-                this._needsLayout = false;
-                layoutChanged = true;
+            // If the containers size changed, we can no longer keep around
+            // the old windowSlots, so we must unfreeze the layout.
+            //
+            // However, if the overview animation is in progress, don't unfreeze
+            // the layout. This is needed to prevent windows "snapping" to their
+            // new positions during the overview closing animation when the
+            // allocation subtly expands every frame.
+            if (this._layoutFrozen && containerAllocationChanged && !Main.overview.animationInProgress) {
+                this._layoutFrozen = false;
+                this.notify('layout-frozen');
             }
 
-            if (layoutChanged || containerAllocationChanged) {
-                this._windowSlotsBox = box.copy();
-                this._windowSlots = this._getWindowSlots(this._windowSlotsBox);
+            const {ControlsState} = OverviewControls;
+            const {currentState} =
+                this._overviewAdjustment.getStateTransitionParams();
+            inSessionTransition = currentState <= ControlsState.WINDOW_PICKER;
+
+            const window = this._sortedWindows[0];
+
+            if (inSessionTransition || !window) {
+                container.remove_clip();
+            } else {
+                const [, bottomOversize] = window.chromeHeights();
+                const [containerX, containerY] = containerBox.get_origin();
+
+                const extraHeightProgress =
+                    currentState - OverviewControls.ControlsState.WINDOW_PICKER;
+
+                const extraClipHeight = bottomOversize * (1 - extraHeightProgress);
+
+                container.set_clip(containerX, containerY,
+                    containerWidth, containerHeight + extraClipHeight);
             }
         }
 
-        const slotsScale = box.get_width() / this._windowSlotsBox.get_width();
         const workareaX = this._workarea.x;
         const workareaY = this._workarea.y;
         const workareaWidth = this._workarea.width;
@@ -690,82 +661,131 @@ export const WorkspaceLayout = GObject.registerClass({
 
         const childBox = new Clutter.ActorBox();
 
-        const nSlots = this._windowSlots.length;
-        for (let i = 0; i < nSlots; i++) {
-            let [x, y, width, height, child] = this._windowSlots[i];
-            if (!child.visible)
-                continue;
+        if (Main.layoutManager.size_class === SizeClass.XSMALL) {
+            for (const child of container) {
+                if (!child.visible)
+                    continue;
 
-            x *= slotsScale;
-            y *= slotsScale;
-            width *= slotsScale;
-            height *= slotsScale;
+                const windowInfo = this._windows.get(child);
 
-            const windowInfo = this._windows.get(child);
+                let workspaceBoxX, workspaceBoxY;
+                let workspaceBoxWidth, workspaceBoxHeight;
 
-            let workspaceBoxX, workspaceBoxY;
-            let workspaceBoxWidth, workspaceBoxHeight;
-
-            if (windowInfo.metaWindow.showing_on_its_workspace()) {
-                const {boundingBox} = child;
-                workspaceBoxX = (boundingBox.x - workareaX) * allocationScale;
-                workspaceBoxY = (boundingBox.y - workareaY) * allocationScale;
-                workspaceBoxWidth = boundingBox.width * allocationScale;
-                workspaceBoxHeight = boundingBox.height * allocationScale;
-            } else {
-                workspaceBoxX = workareaX * allocationScale;
-                workspaceBoxY = workareaY * allocationScale;
-                workspaceBoxWidth = 0;
-                workspaceBoxHeight = 0;
-            }
-
-            // Don't allow the scaled floating size to drop below
-            // the target layout size.
-            // We only want to apply this when the scaled floating size is
-            // actually larger than the target layout size, that is while
-            // animating between the session and the window picker.
-            if (inSessionTransition) {
-                workspaceBoxWidth = Math.max(workspaceBoxWidth, width);
-                workspaceBoxHeight = Math.max(workspaceBoxHeight, height);
-            }
-
-            x = Util.lerp(workspaceBoxX, x, stateAdjustementValue);
-            y = Util.lerp(workspaceBoxY, y, stateAdjustementValue);
-            width = Util.lerp(workspaceBoxWidth, width, stateAdjustementValue);
-            height = Util.lerp(workspaceBoxHeight, height, stateAdjustementValue);
-
-            childBox.set_origin(x, y);
-            childBox.set_size(width, height);
-
-            if (windowInfo.currentTransition) {
-                windowInfo.currentTransition.get_interval().set_final(childBox);
-
-                // The timeline of the transition might not have been updated
-                // before this allocation cycle, so make sure the child
-                // still updates needs_allocation to FALSE.
-                // Unfortunately, this relies on the fast paths in
-                // clutter_actor_allocate(), otherwise we'd start a new
-                // transition on the child, replacing the current one.
-                child.allocate(child.allocation);
-                continue;
-            }
-
-            // We want layout changes (ie. larger changes to the layout like
-            // reshuffling the window order) to be animated, but small changes
-            // like changes to the container size to happen immediately (for
-            // example if the container height is being animated, we want to
-            // avoid animating the children allocations to make sure they
-            // don't "lag behind" the other animation).
-            if (layoutChanged && !Main.overview.animationInProgress) {
-                const transition = animateAllocation(child, childBox);
-                if (transition) {
-                    windowInfo.currentTransition = transition;
-                    windowInfo.currentTransition.connect('stopped', () => {
-                        windowInfo.currentTransition = null;
-                    });
+                if (windowInfo.metaWindow.showing_on_its_workspace()) {
+                    workspaceBoxX = (child.boundingBox.x - workareaX) * allocationScale;
+                    workspaceBoxY = (child.boundingBox.y - workareaY) * allocationScale;
+                    workspaceBoxWidth = child.boundingBox.width * allocationScale;
+                    workspaceBoxHeight = child.boundingBox.height * allocationScale;
+                } else {
+                    workspaceBoxX = workareaX * allocationScale;
+                    workspaceBoxY = workareaY * allocationScale;
+                    workspaceBoxWidth = 0;
+                    workspaceBoxHeight = 0;
                 }
-            } else {
+
+                const x = workspaceBoxX;
+                const y = workspaceBoxY;
+                const width = workspaceBoxWidth;
+                const height = workspaceBoxHeight;
+
+                childBox.set_origin(x, y);
+                childBox.set_size(width, height);
+
                 child.allocate(childBox);
+            }
+        } else {
+            let layoutChanged = false;
+            if (!this._layoutFrozen || !this._lastBox) {
+                if (this._needsLayout) {
+                    this._layout = this._createBestLayout(this._workarea);
+                    this._needsLayout = false;
+                    layoutChanged = true;
+                }
+
+                if (layoutChanged || containerAllocationChanged) {
+                    this._windowSlotsBox = box.copy();
+                    this._windowSlots = this._getWindowSlots(this._windowSlotsBox);
+                }
+            }
+
+            const slotsScale = box.get_width() / this._windowSlotsBox.get_width();
+
+            const nSlots = this._windowSlots.length;
+            for (let i = 0; i < nSlots; i++) {
+                let [x, y, width, height, child] = this._windowSlots[i];
+                if (!child.visible)
+                    continue;
+
+                x *= slotsScale;
+                y *= slotsScale;
+                width *= slotsScale;
+                height *= slotsScale;
+
+                const windowInfo = this._windows.get(child);
+
+                let workspaceBoxX, workspaceBoxY;
+                let workspaceBoxWidth, workspaceBoxHeight;
+
+                if (windowInfo.metaWindow.showing_on_its_workspace()) {
+                    workspaceBoxX = (child.boundingBox.x - workareaX) * allocationScale;
+                    workspaceBoxY = (child.boundingBox.y - workareaY) * allocationScale;
+                    workspaceBoxWidth = child.boundingBox.width * allocationScale;
+                    workspaceBoxHeight = child.boundingBox.height * allocationScale;
+                } else {
+                    workspaceBoxX = workareaX * allocationScale;
+                    workspaceBoxY = workareaY * allocationScale;
+                    workspaceBoxWidth = 0;
+                    workspaceBoxHeight = 0;
+                }
+
+                // Don't allow the scaled floating size to drop below
+                // the target layout size.
+                // We only want to apply this when the scaled floating size is
+                // actually larger than the target layout size, that is while
+                // animating between the session and the window picker.
+                if (inSessionTransition) {
+                    workspaceBoxWidth = Math.max(workspaceBoxWidth, width);
+                    workspaceBoxHeight = Math.max(workspaceBoxHeight, height);
+                }
+
+                x = Util.lerp(workspaceBoxX, x, stateAdjustementValue);
+                y = Util.lerp(workspaceBoxY, y, stateAdjustementValue);
+                width = Util.lerp(workspaceBoxWidth, width, stateAdjustementValue);
+                height = Util.lerp(workspaceBoxHeight, height, stateAdjustementValue);
+
+                childBox.set_origin(x, y);
+                childBox.set_size(width, height);
+
+                if (windowInfo.currentTransition) {
+                    windowInfo.currentTransition.get_interval().set_final(childBox);
+
+                    // The timeline of the transition might not have been updated
+                    // before this allocation cycle, so make sure the child
+                    // still updates needs_allocation to FALSE.
+                    // Unfortunately, this relies on the fast paths in
+                    // clutter_actor_allocate(), otherwise we'd start a new
+                    // transition on the child, replacing the current one.
+                    child.allocate(child.allocation);
+                    continue;
+                }
+
+                // We want layout changes (ie. larger changes to the layout like
+                // reshuffling the window order) to be animated, but small changes
+                // like changes to the container size to happen immediately (for
+                // example if the container height is being animated, we want to
+                // avoid animating the children allocations to make sure they
+                // don't "lag behind" the other animation).
+                if (layoutChanged && !Main.overview.animationInProgress) {
+                    const transition = animateAllocation(child, childBox);
+                    if (transition) {
+                        windowInfo.currentTransition = transition;
+                        windowInfo.currentTransition.connect('stopped', () => {
+                            windowInfo.currentTransition = null;
+                        });
+                    }
+                } else {
+                    child.allocate(childBox);
+                }
             }
         }
 
@@ -774,7 +794,8 @@ export const WorkspaceLayout = GObject.registerClass({
 
     _syncOverlay(preview) {
         const active = this._metaWorkspace?.active ?? true;
-        preview.overlayEnabled = active && this._stateAdjustment.value === 1;
+        preview.overlayHidden = !active || this._stateAdjustment.value !== 1;
+        preview.overlayEnabled = Main.layoutManager.size_class !== SizeClass.XSMALL;
     }
 
     /**
@@ -944,8 +965,8 @@ class WorkspaceBackground extends Shell.WorkspaceBackground {
     _init(monitorIndex, stateAdjustment) {
         super._init({
             style_class: 'workspace-background',
-            x_expand: true,
-            y_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.START,
             monitor_index: monitorIndex,
         });
 
@@ -972,20 +993,15 @@ class WorkspaceBackground extends Shell.WorkspaceBackground {
             x_expand: true,
             y_expand: true,
         });
+        Main.wm.workspaceTracker.bind_property('single-window-workspaces',
+            this._backgroundGroup, 'visible',
+            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.INVERT_BOOLEAN);
         this._bin.add_child(this._backgroundGroup);
         this.add_child(this._bin);
 
-        this._bgManager = new Background.BackgroundManager({
-            container: this._backgroundGroup,
-            monitorIndex: this._monitorIndex,
-            controlPosition: false,
-            useContentSize: false,
-        });
-
-        this._bgManager.connect('changed', () => {
-            this._updateRoundedClipBounds();
-            this._updateBorderRadius();
-        });
+        this._updateBackgrounds();
+        Main.layoutManager.connectObject('monitors-changed',
+            this._updateBackgrounds.bind(this), this);
 
         global.display.connectObject('workareas-changed', () => {
             this._workarea = Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
@@ -999,13 +1015,33 @@ class WorkspaceBackground extends Shell.WorkspaceBackground {
         this.connect('destroy', this._onDestroy.bind(this));
     }
 
+    _updateBackgrounds() {
+        this._bgManager?.destroy();
+
+        this._bgManager = new Background.BackgroundManager({
+            container: this._backgroundGroup,
+            monitorIndex: this._monitorIndex,
+            controlPosition: false,
+            useContentSize: false,
+        });
+
+        this._bgManager.connect('changed', () => {
+            this._updateRoundedClipBounds();
+            this._updateBorderRadius();
+        });
+    }
+
     _updateBorderRadius() {
         const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
-        const cornerRadius = scaleFactor * BACKGROUND_CORNER_RADIUS_PIXELS;
+        const cornerRadius = Main.layoutManager.size_class === SizeClass.XSMALL
+            ? 0 : BACKGROUND_CORNER_RADIUS_PIXELS;
+
+        const targetRadius = Math.round(Util.lerp(0, cornerRadius, this._stateAdjustment.value));
 
         const backgroundContent = this._bgManager.backgroundActor.content;
-        backgroundContent.rounded_clip_radius =
-            Util.lerp(0, cornerRadius, this._stateAdjustment.value);
+        backgroundContent.rounded_clip_radius = scaleFactor * targetRadius;
+
+        this.style = `border-radius: ${targetRadius}px;`;
     }
 
     _updateRoundedClipBounds() {
@@ -1040,6 +1076,7 @@ class Workspace extends St.Widget {
             style_class: 'window-picker',
             pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
             layout_manager: new Clutter.BinLayout(),
+            reactive: true,
         });
 
         const layoutManager = new WorkspaceLayout(metaWorkspace, monitorIndex,
@@ -1048,13 +1085,80 @@ class Workspace extends St.Widget {
         // Background
         this._background =
             new WorkspaceBackground(monitorIndex, layoutManager.stateAdjustment);
+
+        if (Main.wm.workspaceTracker.singleWindowWorkspaces)
+            this._background.add_style_class_name('empty');
+
+        if (Main.layoutManager.bottomPanelBox.height > 0) {
+            this._bottomPanelBox = new St.Bin({
+                name: 'bottomPanelBox',
+                reactive: true,
+                pivot_point: new Graphene.Point({x: 0, y: 1}),
+                visible: false,
+            });
+
+            this._settings = new Gio.Settings({
+                schema_id: 'org.gnome.desktop.interface',
+            });
+
+            const updateColorScheme = () => {
+                const colorScheme = this._settings.get_string('color-scheme');
+                if (colorScheme === 'prefer-dark')
+                    this._bottomPanelBox.add_style_class_name('dark-mode-enabled');
+                else
+                    this._bottomPanelBox.remove_style_class_name('dark-mode-enabled');
+            };
+
+            this._settings.connect('changed::color-scheme',
+                updateColorScheme);
+
+            updateColorScheme();
+
+            this._bottomPanelBox.child = new St.Widget({
+                name: 'bottomPanelLine',
+                x_expand: true,
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER,
+                pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
+            });
+        }
+
+        this.connect('notify::mapped', () => {
+            if (this.mapped) {
+                let overlayClone;
+
+                if (this.metaWorkspace && this.metaWorkspace._appOpeningOverlay) {
+                    this.metaWorkspace._appOpeningOverlay.hide();
+                    overlayClone = new Clutter.Clone({source: this.metaWorkspace._appOpeningOverlay});
+                }
+
+                if (overlayClone) {
+                    this._background.add_child(overlayClone);
+                    this._background.app_opening_overlay_actor = overlayClone;
+
+                    // show again in case swipe-up-to-close was used and new window appears on WS
+                    this.opacity = 255;
+                    this.translation_y = 0;
+                }
+            }
+        });
+
+        if (this._bottomPanelBox) {
+            this._background.add_child(this._bottomPanelBox);
+            this._background.bottom_panel_actor = this._bottomPanelBox;
+        }
+
         this.add_child(this._background);
 
         // Window previews
         this._container = new Clutter.Actor({
             reactive: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.START,
             x_expand: true,
             y_expand: true,
+            clip_to_allocation: true,
+            // background_color: Clutter.color_from_string("red")[1],
         });
         this._container.layout_manager = layoutManager;
         this.add_child(this._container);
@@ -1111,6 +1215,113 @@ class Workspace extends St.Widget {
         // Create clones for windows that should be
         // visible in the Overview
         global.display.list_all_windows().forEach(w => this._doAddWindow(w));
+
+        this._panGesture = new Clutter.PanGesture({
+            pan_axis: Clutter.PanAxis.Y,
+            max_n_points: 1,
+        });
+        this._panGesture.connect('may-recognize', this._panMayRecognize.bind(this));
+        this._panGesture.connect('recognize', this._panBegin.bind(this));
+        this._panGesture.connect('pan-update', this._panUpdate.bind(this));
+        this._panGesture.connect('end', this._panEnd.bind(this));
+        this._panGesture.connect('cancel', this._panEnd.bind(this));
+        this.add_action(this._panGesture);
+    }
+
+    _panMayRecognize(gesture) {
+        if (Main.overview._shownState !== Overview.OverviewShownState.SHOWN)
+            return false;
+
+        const delta = gesture.get_centroid().y - gesture.get_begin_centroid().y;
+        return delta < 0;
+    }
+
+    _panBegin(_gesture) {
+        this.remove_transition('translation-y');
+        this.remove_transition('opacity');
+
+        this._panHeight = this.get_transformed_extents().size.height;
+    }
+
+    _panUpdate(gesture) {
+        const latestDeltaVec = gesture.get_delta();
+
+        this.translation_y += latestDeltaVec.get_y();
+        if (this.translation_y > 0)
+            this.translation_y = 0;
+
+        this.opacity = 255 * (1 - Math.min(Math.abs(this.translation_y / this._panHeight), 1));
+    }
+
+    _closingWorkspaceFailed() {
+        delete this._closingWorkspace;
+        if (this._closeTimeoutId) {
+            GLib.source_remove(this._closeTimeoutId);
+            delete this._closeTimeoutId;
+        }
+
+        this.ease({
+            translation_y: 0,
+            opacity: 255,
+            duration: 150,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+    }
+
+    _panEnd(gesture) {
+        const velocityY = gesture.get_velocity().get_y();
+        const remainingHeight = this._panHeight - Math.abs(this.translation_y);
+
+        if (velocityY < -0.9 || (remainingHeight < this._panHeight / 2 && velocityY < -0.5) || remainingHeight <= 0) {
+            this._closingWorkspace = true;
+
+            this.ease({
+                translation_y: -this._panHeight,
+                opacity: 0,
+                duration: Math.clamp(Math.abs(velocityY) / remainingHeight, 100, 350),
+                mode: Clutter.AnimationMode.LINEAR,
+                onComplete: () => {
+                    this._closeTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+                        1500, () => {
+                            if (this._closingWorkspace)
+                                this._closingWorkspaceFailed();
+
+                            return GLib.SOURCE_REMOVE;
+                        });
+
+                    this._windows.forEach(w => w._deleteAll());
+                },
+            });
+        } else {
+            this.ease({
+                translation_y: 0,
+                opacity: 255,
+                duration: Math.clamp((1 - (remainingHeight / this._panHeight)) * 250, 100, 350),
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        }
+    }
+
+    vfunc_get_preferred_width(forHeight) {
+        const workarea = Main.layoutManager.getWorkAreaForMonitor(this.monitorIndex);
+        if (forHeight === -1)
+            return [0, workarea.width];
+
+        const workAreaAspectRatio = workarea.width / (workarea.height + Main.layoutManager.bottomPanelBox.height);
+        const widthPreservingAspectRatio = forHeight * workAreaAspectRatio;
+
+        return [0, widthPreservingAspectRatio];
+    }
+
+    vfunc_get_preferred_height(forWidth) {
+        const workarea = Main.layoutManager.getWorkAreaForMonitor(this.monitorIndex);
+        if (forWidth === -1)
+            return [0, workarea.height + Main.layoutManager.bottomPanelBox.height];
+
+        const workAreaAspectRatio = workarea.width / (workarea.height + Main.layoutManager.bottomPanelBox.height);
+        const heightPreservingAspectRatio = forWidth / workAreaAspectRatio;
+
+        return [0, heightPreservingAspectRatio];
     }
 
     _shouldLeaveOverview() {
@@ -1213,9 +1424,12 @@ class Workspace extends St.Widget {
         if (!this._isMyWindow(metaWin))
             return;
 
+        if (this._closingWorkspace)
+            this._closingWorkspaceFailed();
+
         this._skipTaskbarSignals.set(metaWin,
             metaWin.connect('notify::skip-taskbar', () => {
-                if (metaWin.skip_taskbar)
+                if (!this._isOverviewWindow(metaWin))
                     this._doRemoveWindow(metaWin);
                 else
                     this._doAddWindow(metaWin);
@@ -1260,8 +1474,7 @@ class Workspace extends St.Widget {
     }
 
     _windowAdded(metaWorkspace, metaWin) {
-        if (!Main.overview.closing)
-            this._doAddWindow(metaWin);
+        this._doAddWindow(metaWin);
     }
 
     _compositorWindowAdded(_compositor, metaWin) {
@@ -1278,7 +1491,7 @@ class Workspace extends St.Widget {
     }
 
     _windowEnteredMonitor(metaDisplay, monitorIndex, metaWin) {
-        if (monitorIndex === this.monitorIndex && !Main.overview.closing)
+        if (monitorIndex === this.monitorIndex/* && !Main.overview.closing*/)
             this._doAddWindow(metaWin);
     }
 
@@ -1303,8 +1516,6 @@ class Workspace extends St.Widget {
     }
 
     prepareToLeaveOverview() {
-        this._clearSkipTaskbarSignals();
-
         for (let i = 0; i < this._windows.length; i++)
             this._windows[i].remove_all_transitions();
 
@@ -1327,10 +1538,23 @@ class Workspace extends St.Widget {
         }
 
         this._windows = [];
+
+        if (this._closeTimeoutId) {
+            GLib.source_remove(this._closeTimeoutId);
+            delete this._closeTimeoutId;
+        }
     }
 
     _doneLeavingOverview() {
         this._container.layout_manager.layout_frozen = false;
+
+        if (this._background.app_opening_overlay_actor) {
+            this._background.app_opening_overlay_actor.destroy();
+            this._background.app_opening_overlay_actor = null;
+
+            if (this.metaWorkspace._appOpeningOverlay)
+                this.metaWorkspace._appOpeningOverlay.maybeShow();
+        }
     }
 
     _doneShowingOverview() {
@@ -1346,7 +1570,7 @@ class Workspace extends St.Widget {
     }
 
     _isOverviewWindow(window) {
-        return !window.skip_taskbar;
+        return ((!window.is_attached_dialog() && window.window_type === Meta.WindowType.MODAL_DIALOG) || !window.skip_taskbar) && !window._hideFromOverview;
     }
 
     // Create a clone of a (non-desktop) window and add it to the window list
@@ -1385,6 +1609,16 @@ class Workspace extends St.Widget {
         else
             clone.setStackAbove(this._windows[this._windows.length - 1]);
 
+        if (Main.wm.workspaceTracker.singleWindowWorkspaces && this._windows.length === 0)
+            this._background.remove_style_class_name('empty');
+
+        if (this._bottomPanelBox && this._windows.length === 0)
+            this._bottomPanelBox.show();
+
+        // show again in case swipe-up-to-close was used and new window appears on WS
+        this.opacity = 255;
+        this.translation_y = 0;
+
         this._windows.push(clone);
 
         return clone;
@@ -1398,6 +1632,12 @@ class Workspace extends St.Widget {
             return null;
 
         this._container.layout_manager.removeWindow(this._windows[index]);
+
+        if (Main.wm.workspaceTracker.singleWindowWorkspaces && this._windows.length === 1)
+            this._background.add_style_class_name('empty');
+
+        if (this._bottomPanelBox && this._windows.length === 1)
+            this._bottomPanelBox.hide();
 
         return this._windows.splice(index, 1).pop();
     }

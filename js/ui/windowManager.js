@@ -3,6 +3,7 @@ import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
@@ -19,9 +20,9 @@ import * as PadOsd from './padOsd.js';
 import * as CloseDialog from './closeDialog.js';
 import * as SwitchMonitor from './switchMonitor.js';
 import * as IBusManager from '../misc/ibusManager.js';
-import * as WorkspaceAnimation from './workspaceAnimation.js';
 
 import * as Main from './main.js';
+import {SizeClass} from './layout.js';
 
 export const SHELL_KEYBINDINGS_SCHEMA = 'org.gnome.shell.keybindings';
 
@@ -170,213 +171,940 @@ function getWindowDimmer(actor) {
     return effect;
 }
 
-/*
- * When the last window closed on a workspace is a dialog or splash
- * screen, we assume that it might be an initial window shown before
- * the main window of an application, and give the app a grace period
- * where it can map another window before we remove the workspace.
- */
-const LAST_WINDOW_GRACE_TIME = 1000;
+var AppStartupAnimation = GObject.registerClass(
+class AppStartupAnimation extends St.Widget {
+    _init(app, workspace) {
+        super._init({
+            style_class: 'tmp-overlay',
+            width: 0,
+            height: 0,
+        });
 
-class WorkspaceTracker {
-    constructor(wm) {
-        this._wm = wm;
+        this._workspace = workspace;
+
+        this._bottomPanelBox = new St.Bin({
+            name: 'bottomPanelBox',
+            reactive: true,
+            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
+        });
+        this._bottomPanelBox.add_constraint(new Clutter.AlignConstraint({
+            source: this,
+            align_axis: Clutter.AlignAxis.X_AXIS,
+            factor: 0.5,
+        }));
+        this._bottomPanelBox.add_constraint(new Clutter.AlignConstraint({
+            source: this,
+            align_axis: Clutter.AlignAxis.Y_AXIS,
+            factor: 1,
+        }));
+
+        this._bottomPanelBox.child = new St.Widget({
+            name: 'bottomPanelLine',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
+        });
+        this.add_child(this._bottomPanelBox);
+
+        this._settings = new Gio.Settings({
+            schema_id: 'org.gnome.desktop.interface',
+        });
+
+        const updateColorScheme = () => {
+            const colorScheme = this._settings.get_string('color-scheme');
+            if (colorScheme === 'prefer-dark') {
+                this.add_style_class_name('dark-mode-enabled');
+                this._bottomPanelBox.add_style_class_name('dark-mode-enabled');
+            } else {
+                this.remove_style_class_name('dark-mode-enabled');
+                this._bottomPanelBox.remove_style_class_name('dark-mode-enabled');
+            }
+        };
+
+        this._settings.connect('changed::color-scheme',
+            updateColorScheme);
+
+        updateColorScheme();
+
+        this._appIcon = app.create_icon_texture(128);
+        this._appIcon.add_style_class_name('icon-dropshadow');
+        this._appIcon.opacity = 255;
+        this._appIcon.set_pivot_point(0.5, 0.5);
+
+        this.add_child(this._appIcon);
+
+        this._appIcon.add_constraint(new Clutter.AlignConstraint({
+            source: this,
+            align_axis: Clutter.AlignAxis.X_AXIS,
+            factor: 0.5,
+        }));
+        this._appIcon.add_constraint(new Clutter.AlignConstraint({
+            source: this,
+            align_axis: Clutter.AlignAxis.Y_AXIS,
+            factor: 0.5,
+        }));
+
+        const wmId = global.window_manager.connect('switch-workspace', () => {
+            if (this.visible && global.workspace_manager.get_active_workspace() !== workspace)
+                this.hide();
+        });
+
+        this.connect('destroy', () => {
+            global.window_manager.disconnect(wmId);
+
+            if (this._animatedIn && !this._animatedOut)
+                Main.layoutManager.uninhibitShowBottomPanel();
+        });
+    }
+
+    maybeShow() {
+        if (global.workspace_manager.get_active_workspace() === this._workspace)
+            this.show();
+    }
+
+    animateIn(existingAppIcon) {
+        if (this._animatedIn)
+            throw new Error('May only call animateIn() once');
+
+        const existingAppIconDestroyId = existingAppIcon.connect('destroy',
+            () => {
+                existingAppIcon = null;
+            });
+
+        const iconExtents = existingAppIcon.get_transformed_extents();
+        existingAppIcon.opacity = 0;
+
+        this._appIcon.scale_x = iconExtents.size.width / 128;
+        this._appIcon.scale_y = iconExtents.size.height / 128;
+
+        this.set_position(iconExtents.origin.x + iconExtents.size.width / 2,
+            iconExtents.origin.y + iconExtents.size.height / 2);
+
+        this._appIcon.ease({
+            scale_x: 1,
+            scale_y: 1,
+            duration: 400,
+            mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+        });
+
+        const workArea = Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryMonitor);
+        this.ease({
+            width: workArea.width,
+            height: Main.layoutManager.primaryMonitor.height - workArea.y,
+            x: workArea.x,
+            y: workArea.y,
+            mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+            duration: 400,
+            onStopped: () => {
+                if (existingAppIcon) {
+                    existingAppIcon.opacity = 255;
+                    existingAppIcon.disconnect(existingAppIconDestroyId);
+                }
+            },
+        });
+
+        this._bottomPanelBox.scale_x = 0;
+        this._bottomPanelBox.scale_y = 0;
+        this._bottomPanelBox.ease({
+            scale_x: 1,
+            scale_y: 1,
+            mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+            duration: 400,
+        });
+
+        Main.layoutManager.inhibitShowBottomPanel();
+        this._animatedIn = true;
+    }
+
+    waitAnimateInFinished() {
+        const existingTransition = this.get_transition('width');
+        if (!existingTransition)
+            return Promise.resolve();
+
+        return new Promise(resolve => {
+            const id = existingTransition.connect('stopped', () => {
+                existingTransition.disconnect(id);
+                resolve();
+            });
+        });
+    }
+
+    animateOutAndDestroy() {
+        if (this._animatedOut)
+            throw new Error('May only call animateOut() once');
+
+        this._animatedOut = true;
+
+        Main.layoutManager.uninhibitShowBottomPanel();
+        this.ease({
+            opacity: 0,
+            duration: 350,
+            onStopped: () => this.destroy(),
+        });
+    }
+});
+
+const SPLASHSCREEN_GRACE_TIME_MS = 1000;
+
+const WorkspaceTracker = GObject.registerClass({
+    Properties: {
+        'single-window-workspaces': GObject.ParamSpec.boolean(
+            'single-window-workspaces', 'single-window-workspaces', 'single-window-workspaces',
+            GObject.ParamFlags.READWRITE,
+            false),
+        'zero-open-windows': GObject.ParamSpec.boolean(
+            'zero-open-windows', 'zero-open-windows', 'zero-open-windows',
+            GObject.ParamFlags.READABLE,
+            true),
+    },
+}, class WorkspaceTracker extends GObject.Object {
+    _init(params) {
+        super._init(params);
 
         this._workspaces = [];
-        this._checkWorkspacesId = 0;
-
-        this._pauseWorkspaceCheck = false;
-
-        const tracker = Shell.WindowTracker.get_default();
-        tracker.connect('startup-sequence-changed', this._queueCheckWorkspaces.bind(this));
+        this._windowData = new Map();
+        this._updatesBlocked = false;
 
         const workspaceManager = global.workspace_manager;
-        workspaceManager.connect('notify::n-workspaces',
-            this._nWorkspacesChanged.bind(this));
+        workspaceManager.connect('workspace-added',
+            this._workspaceAdded.bind(this));
+        workspaceManager.connect('workspace-removed',
+            this._workspaceRemoved.bind(this));
         workspaceManager.connect('workspaces-reordered', () => {
             this._workspaces.sort((a, b) => a.index() - b.index());
         });
-        global.window_manager.connect('switch-workspace',
-            this._queueCheckWorkspaces.bind(this));
 
-        global.display.connect('window-entered-monitor',
-            this._windowEnteredMonitor.bind(this));
-        global.display.connect('window-left-monitor',
-            this._windowLeftMonitor.bind(this));
+        global.window_manager.connect('switch-workspace',
+            this._workspaceSwitched.bind(this));
+
+        const tracker = Shell.WindowTracker.get_default();
+        tracker.connect('startup-sequence-changed',
+            this._startupSequenceChanged.bind(this));
+
+        this.connect('notify::single-window-workspaces',
+            this._redoLayout.bind(this));
 
         this._workspaceSettings = new Gio.Settings({schema_id: 'org.gnome.mutter'});
-        this._workspaceSettings.connect('changed::dynamic-workspaces', this._queueCheckWorkspaces.bind(this));
+        this._workspaceSettings.connect('changed::dynamic-workspaces',
+            this._redoLayout.bind(this));
 
-        this._nWorkspacesChanged();
+        for (let i = 0; i < workspaceManager.n_workspaces; i++)
+            this._workspaceAdded(workspaceManager, i);
+
+        this._redoLayout();
+    }
+
+    get zeroOpenWindows() {
+        if (this._workspaces.length === 1 &&
+            !this._workspaces[0]._startupSequenceTimeoutId &&
+            !this._workspaces[0]._splashscreenGraceTimeoutId &&
+            !this._workspaces[0]._newTilingWorkspaceTimeoutId &&
+            !this._workspaceHasOwnWindows(this._workspaces[0]))
+            return true;
+
+        return false;
     }
 
     blockUpdates() {
-        this._pauseWorkspaceCheck = true;
+        this._updatesBlocked = true;
     }
 
     unblockUpdates() {
-        this._pauseWorkspaceCheck = false;
+        this._updatesBlocked = false;
+        this._redoLayout();
     }
 
-    _checkWorkspaces() {
-        const workspaceManager = global.workspace_manager;
-        let i;
-        const emptyWorkspaces = [];
-
-        if (!Meta.prefs_get_dynamic_workspaces()) {
-            this._checkWorkspacesId = 0;
-            return GLib.SOURCE_REMOVE;
+    _redoLayout() {
+        if (this.singleWindowWorkspaces && !Meta.prefs_get_dynamic_workspaces()) {
+            log('Disallowing single window workspaces: Dynamic workspaces are disabled');
+            this._useSingleWindowWorkspaces = false;
+        } else {
+            this._useSingleWindowWorkspaces = this.singleWindowWorkspaces;
         }
 
-        // Update workspaces only if Dynamic Workspace Management has not been paused by some other function
-        if (this._pauseWorkspaceCheck)
-            return GLib.SOURCE_CONTINUE;
-
-        for (i = 0; i < this._workspaces.length; i++) {
-            const lastRemoved = this._workspaces[i]._lastRemovedWindow;
-            if ((lastRemoved &&
-                 (lastRemoved.get_window_type() === Meta.WindowType.SPLASHSCREEN ||
-                  lastRemoved.get_window_type() === Meta.WindowType.DIALOG ||
-                  lastRemoved.get_window_type() === Meta.WindowType.MODAL_DIALOG)) ||
-                this._workspaces[i]._keepAliveId)
-                emptyWorkspaces[i] = false;
-            else
-                emptyWorkspaces[i] = true;
-        }
-
-        const sequences = Shell.WindowTracker.get_default().get_startup_sequences();
-        for (i = 0; i < sequences.length; i++) {
-            const index = sequences[i].get_workspace();
-            if (index >= 0 && index <= workspaceManager.n_workspaces)
-                emptyWorkspaces[index] = false;
-        }
-
-        const windows = global.display.list_all_windows();
-        for (const win of windows) {
-            if (win.is_on_all_workspaces())
-                continue;
-
-            const workspaceIndex = win.get_workspace().index();
-            emptyWorkspaces[workspaceIndex] = false;
-        }
-
-        // If we don't have an empty workspace at the end, add one
-        if (!emptyWorkspaces[emptyWorkspaces.length - 1]) {
-            workspaceManager.append_new_workspace(false, global.get_current_time());
-            emptyWorkspaces.push(true);
-        }
-
-        // Enforce minimum number of workspaces
-        while (emptyWorkspaces.length < MIN_NUM_WORKSPACES) {
-            workspaceManager.append_new_workspace(false, global.get_current_time());
-            emptyWorkspaces.push(true);
-        }
-
-        const lastIndex = emptyWorkspaces.length - 1;
-        const lastEmptyIndex = emptyWorkspaces.lastIndexOf(false) + 1;
-        const activeWorkspaceIndex = workspaceManager.get_active_workspace_index();
-        emptyWorkspaces[activeWorkspaceIndex] = false;
-
-        // Delete empty workspaces except for the last one; do it from the end
-        // to avoid index changes
-        for (i = lastIndex; i >= 0; i--) {
-            if (workspaceManager.n_workspaces === MIN_NUM_WORKSPACES)
-                break;
-            if (emptyWorkspaces[i] && i !== lastEmptyIndex)
-                workspaceManager.remove_workspace(this._workspaces[i], global.get_current_time());
-        }
-
-        this._checkWorkspacesId = 0;
-        return GLib.SOURCE_REMOVE;
-    }
-
-    keepWorkspaceAlive(workspace, duration) {
-        if (workspace._keepAliveId)
-            GLib.source_remove(workspace._keepAliveId);
-
-        workspace._keepAliveId = GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, duration, () => {
-            workspace._keepAliveId = 0;
-            this._queueCheckWorkspaces();
-        });
-        GLib.Source.set_name_by_id(workspace._keepAliveId, '[gnome-shell] this._queueCheckWorkspaces');
-    }
-
-    _windowRemoved(workspace, window) {
-        workspace._lastRemovedWindow = window;
-        this._queueCheckWorkspaces();
-        const id = GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, LAST_WINDOW_GRACE_TIME, () => {
-            if (workspace._lastRemovedWindow === window) {
-                workspace._lastRemovedWindow = null;
-                this._queueCheckWorkspaces();
+        if (this._useSingleWindowWorkspaces) {
+            for (const w of this._windowData.keys()) {
+                if (!this._maybeMoveToOwnWorkspace(w)) {
+                    // Windows are auto-maximized when moving to a new workspace,
+                    // so we only need to maximize the window that's left on our
+                    // workspace.
+                    this._maximizeInSingleWindowWorkspace(w);
+                }
             }
-        });
-        GLib.Source.set_name_by_id(id, '[gnome-shell] this._queueCheckWorkspaces');
-    }
 
-    _windowLeftMonitor(metaDisplay, monitorIndex, _metaWin) {
-        // If the window left the primary monitor, that
-        // might make that workspace empty
-        if (monitorIndex === Main.layoutManager.primaryIndex)
-            this._queueCheckWorkspaces();
-    }
+            this._workspaces.slice().reverse().forEach(w => this._maybeRemoveWorkspace(w));
+        } else {
+            for (const w of this._windowData.keys())
+                w.set_can_grab(true);
 
-    _windowEnteredMonitor(metaDisplay, monitorIndex, _metaWin) {
-        // If the window entered the primary monitor, that
-        // might make that workspace non-empty
-        if (monitorIndex === Main.layoutManager.primaryIndex)
-            this._queueCheckWorkspaces();
-    }
+            this._workspaces.forEach(w => {
+                if (w._newTilingWorkspaceTimeoutId) {
+                    GLib.source_remove(w._newTilingWorkspaceTimeoutId);
+                    delete w._newTilingWorkspaceTimeoutId;
+                }
+            });
 
-    _queueCheckWorkspaces() {
-        if (this._checkWorkspacesId === 0) {
-            const laters = global.compositor.get_laters();
-            this._checkWorkspacesId =
-                laters.add(Meta.LaterType.BEFORE_REDRAW, this._checkWorkspaces.bind(this));
+            if (Meta.prefs_get_dynamic_workspaces()) {
+                const workspaceManager = global.workspace_manager;
+                while (workspaceManager.n_workspaces < MIN_NUM_WORKSPACES)
+                    workspaceManager.append_new_workspace(false, global.get_current_time());
+
+                /* We always want one empty workspace at the end of the strip */
+                if (this._workspaceHasOwnWindows(this._workspaces[this._workspaces.length - 1]))
+                    workspaceManager.append_new_workspace(false, global.get_current_time());
+
+                this._workspaces.slice().reverse().forEach(w => this._maybeRemoveWorkspace(w));
+            }
         }
     }
 
-    _nWorkspacesChanged() {
-        const workspaceManager = global.workspace_manager;
-        const oldNumWorkspaces = this._workspaces.length;
-        const newNumWorkspaces = workspaceManager.n_workspaces;
+    _workspaceHasOwnWindows(workspace) {
+        /* This also counts unmanaging windows that are no longer exposed
+         * to the compositor UI, so the workspace is only considered empty
+         * once every window has really been detached. */
+        return workspace.has_own_windows();
+    }
 
-        if (oldNumWorkspaces === newNumWorkspaces)
+    _moveWindowToNewWorkspace(window, workspaceIndex) {
+        const workspaceManager = global.workspace_manager;
+        const timeRoundtrip = global.display.get_current_time_roundtrip();
+
+        // Don't activate yet: First append the workspace, then move it, then
+        // move the window, then activate!
+        const newWorkspace =
+            workspaceManager.append_new_workspace(false, timeRoundtrip);
+
+        workspaceManager.reorder_workspace(newWorkspace, workspaceIndex);
+        window.change_workspace_by_index(workspaceIndex, false);
+
+        newWorkspace.activate(timeRoundtrip);
+    }
+
+    _maybeRemoveWorkspace(workspace) {
+        const workspaceManager = global.workspace_manager;
+
+        if (this._updatesBlocked)
+            return;
+
+        if (!this._workspaces.includes(workspace))
+            return;
+
+        if (workspace._startupSequenceTimeoutId)
+            return;
+
+        if (workspace._splashscreenGraceTimeoutId)
+            return;
+
+        if (this._workspaceHasOwnWindows(workspace))
+            return;
+
+        if (this._useSingleWindowWorkspaces) {
+            if (workspace._newTilingWorkspaceTimeoutId)
+                return;
+
+            if (workspace._appOpeningOverlay) {
+                workspace._appOpeningOverlay.destroy();
+                delete workspace._appOpeningOverlay;
+            }
+
+            // Workspace has no more windows and is the active one, in
+            // single-workspace mode in this case we don't want to go to the
+            // adjacent workspace, but instead always to the overview.
+            if (!Main.layoutManager.starting_up && workspace.active)
+                Main.overview.show(2);
+
+            /* There must always be a default workspace, don't remove that one */
+            if (this._workspaces.length > 1)
+                workspaceManager.remove_workspace(workspace, global.get_current_time());
+            else
+                this.notify('zero-open-windows');
+        } else {
+            if (workspace.active ||
+                this._workspaces.length === MIN_NUM_WORKSPACES)
+                return;
+
+            /* We always want one empty workspace at the end of the strip */
+            if (workspace.workspace_index === this._workspaces.length - 1)
+                return;
+
+            workspaceManager.remove_workspace(workspace, global.get_current_time());
+        }
+    }
+
+    _scheduleWorkspaceRemoval(workspace) {
+        if (workspace._removeWorkspaceId)
+            return;
+
+        /* Removing a workspace mutates the workspace manager and emits
+         * signals; doing that from inside Mutter's window-removed signal
+         * would run while the workspace removal is still in progress.
+         * Defer it to an idle callback so the signal emission has
+         * completed. The window-removed signal is emitted after the window
+         * was detached from the workspace, so the workspace is genuinely
+         * empty by the time this runs. */
+        workspace._removeWorkspaceId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            delete workspace._removeWorkspaceId;
+            this._maybeRemoveWorkspace(workspace);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _windowShouldHaveOwnWorkspace(window) {
+        /* Transient windows are usually modal dialogs */
+        if (window.get_transient_for() !== null)
             return false;
 
-        if (newNumWorkspaces > oldNumWorkspaces) {
-            let w;
+        if (window.is_override_redirect())
+            return false;
 
-            // Assume workspaces are only added at the end
-            for (w = oldNumWorkspaces; w < newNumWorkspaces; w++)
-                this._workspaces[w] = workspaceManager.get_workspace_by_index(w);
+        if (window.on_all_workspaces)
+            return false;
 
-            for (w = oldNumWorkspaces; w < newNumWorkspaces; w++) {
-                this._workspaces[w].connectObject(
-                    'window-added', this._queueCheckWorkspaces.bind(this),
-                    'window-removed', this._windowRemoved.bind(this), this);
+        if (window.window_type === Meta.WindowType.SPLASHSCREEN ||
+            window.window_type === Meta.WindowType.DIALOG ||
+            window.window_type === Meta.WindowType.MODAL_DIALOG)
+            return false;
+
+        return true;
+    }
+
+    _windowShouldBeGrabbable(window) {
+        if (window.above)
+            return true;
+
+        // allow grabbing if the window has a width thats bigger
+        // than the workarea so it can at least be moved horizontally...
+        // vertically that wouldnt really help because window can
+        // only be grabbed on the headerbar, so impossible to move them up more
+        if (!window.fullscreen) {
+            const frameRect = window.get_frame_rect();
+            const workArea = window.get_work_area_current_monitor();
+            if (frameRect.width > workArea.width || frameRect.height > workArea.height)
+                return true;
+        }
+
+        return false;
+    }
+
+    _isDialog(window) {
+        return window.window_type === Meta.WindowType.DIALOG ||
+            window.window_type === Meta.WindowType.MODAL_DIALOG;
+    }
+
+    // Single-window workspaces show their windows maximized as far as they
+    // can be. Dialogs stay dialogs as long as they fit the work area;
+    // otherwise they get maximized in the directions they don't fit in, which
+    // also shrinks the dialogs of clients that ignore the configure bounds,
+    // like GTK 3 ones.
+    _maximizeInSingleWindowWorkspace(window) {
+        if (this._isDialog(window)) {
+            if (!window.resizeable)
+                return;
+
+            const frameRect = window.get_frame_rect();
+            const workArea = window.get_work_area_current_monitor();
+            let flags = 0;
+            if (frameRect.width > workArea.width && !window.maximized_horizontally)
+                flags |= Meta.MaximizeFlags.HORIZONTAL;
+            if (frameRect.height > workArea.height && !window.maximized_vertically)
+                flags |= Meta.MaximizeFlags.VERTICAL;
+            if (flags)
+                window.set_maximize_flags(flags);
+            return;
+        }
+
+        const vert = window.can_maximize_vertically();
+        const horiz = window.can_maximize_horizontally();
+
+        if (vert && horiz) {
+            window.set_maximize_flags(Meta.MaximizeFlags.BOTH);
+        } else if (vert) {
+            window.set_maximize_flags(Meta.MaximizeFlags.VERTICAL);
+            window.move_frame(false, 0, 0);
+        } else if (horiz) {
+            window.set_maximize_flags(Meta.MaximizeFlags.HORIZONTAL);
+            window.move_frame(false, 0, 0);
+        }
+    }
+
+    _maybeMoveToOwnWorkspace(window) {
+        if (this._windowData.get(window).shouldHaveOwnWorkspace) {
+            const windowWorkspace = window.get_workspace();
+            let workspaceHasOtherWindows = false;
+            for (const [w, data] of this._windowData.entries()) {
+                if (w !== window &&
+                    (w.get_workspace() === windowWorkspace || w.on_all_workspaces) &&
+                    data.shouldHaveOwnWorkspace) {
+                    workspaceHasOtherWindows = true;
+                    break;
+                }
+            };
+
+            if (workspaceHasOtherWindows) {
+                this._moveWindowToNewWorkspace(window, window.get_workspace().workspace_index + 1);
+                return true;
             }
+        }
+
+        return false;
+    }
+
+    async _animateOutStartupOverlay(workspace) {
+        if (workspace._appOpeningOverlay) {
+            await workspace._appOpeningOverlay.waitAnimateInFinished();
+            workspace._appOpeningOverlay.animateOutAndDestroy();
+
+            delete workspace._appOpeningOverlay;
+        }
+    }
+
+    _maybeAnimateOutStartupOverlay(window) {
+        if (!this._windowData.get(window)?.shouldHaveOwnWorkspace)
+            return;
+
+        const workspace = window.get_workspace();
+        const frameRect = window.get_frame_rect();
+        const workArea = window.get_work_area_current_monitor();
+        const rectGood = frameRect.width === workArea.width && frameRect.height === workArea.height;
+        const isMaximized =
+            (window.maximized_vertically && window.maximized_horizontally && rectGood) ||
+            window.fullscreen ||
+            Main.keyboard.visible;
+
+        if (workspace._waitForWindowToMaximize && isMaximized) {
+            delete workspace._waitForWindowToMaximize;
+            delete workspace._waitForWindowToShow;
+            if (workspace._animateOutTimeoutId) {
+                GLib.source_remove(workspace._animateOutTimeoutId);
+                delete workspace._animateOutTimeoutId;
+            }
+
+            if (!workspace._waitForWindowToShow)
+                this._animateOutStartupOverlay(workspace);
+        }
+    }
+
+    _windowAddedToWorkspace(workspace, window) {
+        if (!window.get_compositor_private()) {
+            if (!window.exposed) {
+                /* Some Wayland windows are never mapped; wait for the
+                 * exposed property instead of polling every frame. */
+                const id = window.connect('notify::exposed', () => {
+                    if (!window.exposed)
+                        return;
+
+                    window.disconnect(id);
+
+                    if (!this._workspaces.includes(workspace))
+                        return;
+
+                    this._windowAddedToWorkspace(workspace, window);
+                });
+                return;
+            }
+
+            /* Give newly opened windows some time to sort things out. If we
+             * passed a specific workspace the window should open on, it only
+             * gets moved to this workspace after 'window-added' got emitted, we
+             * want to wait until that happened.
+             */
+            const laters = global.compositor.get_laters();
+            window._addedLater = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+                delete window._addedLater;
+
+                this._windowAddedToWorkspace(workspace, window);
+                return false;
+            });
+
+            return;
+        }
+
+        window._laterDone = true;
+
+        /* Little hack: Since startup sequences tend to never finish due to various bugs, pretend they finished
+         * when a window gets opened on the workspace */
+        if (workspace._startupSequenceTimeoutId) {
+            GLib.source_remove(workspace._startupSequenceTimeoutId);
+            delete workspace._startupSequenceTimeoutId;
+        }
+
+        let windowData = this._windowData.get(window);
+        if (!windowData) {
+            this._windowData.set(window, {
+                connections: [
+                    window.connect('notify::transient-for', () => {
+                        this._windowData.get(window).shouldHaveOwnWorkspace =
+                            this._windowShouldHaveOwnWorkspace(window);
+
+                        if (this._useSingleWindowWorkspaces)
+                            this._maybeMoveToOwnWorkspace(window);
+
+                        const transientFor = window.get_transient_for();
+                        if (transientFor !== null) {
+                            const transientForWorkspace = transientFor.get_workspace();
+                            if (window.get_workspace() !== transientForWorkspace)
+                                window.change_workspace(transientForWorkspace);
+                        }
+                    }),
+                    window.connect('notify::window-type', () => {
+                        this._windowData.get(window).shouldHaveOwnWorkspace =
+                            this._windowShouldHaveOwnWorkspace(window);
+
+                        if (this._useSingleWindowWorkspaces)
+                            this._maybeMoveToOwnWorkspace(window);
+                    }),
+                    window.connect('notify::above', () => {
+                        if (this._useSingleWindowWorkspaces)
+                            window.set_can_grab(this._windowShouldBeGrabbable(window));
+                    }),
+                    window.connect('notify::maximized-horizontally', () => {
+                        this._maybeAnimateOutStartupOverlay(window);
+                    }),
+                    window.connect('notify::maximized-vertically', () => {
+                        this._maybeAnimateOutStartupOverlay(window);
+                    }),
+                    window.connect('notify::fullscreen', () => {
+                        this._maybeAnimateOutStartupOverlay(window);
+
+                        // Don't update window.set_can_grab() here even though
+                        // we check the fullscreen property in
+                        // _windowShouldBeGrabbable(): The fullscreen property
+                        // might already be false, but the frame rect isn't
+                        // updated yet, so we end up doing set_can_grab(true).
+                    }),
+                    window.connect('size-changed', () => {
+                        this._maybeAnimateOutStartupOverlay(window);
+
+                        if (this._useSingleWindowWorkspaces) {
+                            if (this._isDialog(window))
+                                this._maximizeInSingleWindowWorkspace(window);
+                            window.set_can_grab(this._windowShouldBeGrabbable(window));
+                        }
+                    }),
+                    window.connect('can-maximize-changed', () => {
+                        this._maximizeInSingleWindowWorkspace(window);
+                    }),
+                    window.connect('unmanaged', () => {
+                        this._windowData.delete(window);
+                    }),
+                    window.connect('shown', () => {
+                        const ws = window.get_workspace();
+
+                        if (!ws._waitForWindowToShow)
+                            return;
+                        delete ws._waitForWindowToShow;
+
+                        if (ws._waitForWindowToMaximize) {
+                            // Another window of the workspace already started
+                            // the wait
+                            if (ws._animateOutTimeoutId)
+                                return;
+
+                            // If we're still waiting for maximize, give window
+                            // 5s to change size after showing.
+                            ws._animateOutTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 5000, () => {
+                                delete ws._waitForWindowToMaximize;
+                                delete ws._animateOutTimeoutId;
+                                this._animateOutStartupOverlay(ws);
+                                return GLib.SOURCE_REMOVE;
+                            });
+                        } else {
+                            this._animateOutStartupOverlay(ws);
+                        }
+                    }),
+                ],
+            });
+
+            windowData = this._windowData.get(window);
+        }
+
+        windowData.shouldHaveOwnWorkspace = this._windowShouldHaveOwnWorkspace(window);
+
+
+        if (!Meta.prefs_get_dynamic_workspaces())
+            return;
+
+        /* Stickies don't count as real windows */
+        if (window.on_all_workspaces)
+            return;
+
+        if (workspace._splashscreenGraceTimeoutId) {
+            GLib.source_remove(workspace._splashscreenGraceTimeoutId);
+            delete workspace._splashscreenGraceTimeoutId;
+        }
+
+
+        if (this._useSingleWindowWorkspaces) {
+            if (workspace._newTilingWorkspaceTimeoutId) {
+                GLib.source_remove(workspace._newTilingWorkspaceTimeoutId);
+                delete workspace._newTilingWorkspaceTimeoutId;
+            }
+
+            const transientForWorkspace = window.get_transient_for()?.get_workspace();
+            if (transientForWorkspace && workspace !== transientForWorkspace) {
+                window.change_workspace(transientForWorkspace);
+                return; // let the other workspaces 'window-added' handler take over
+            }
+
+            if (this._maybeMoveToOwnWorkspace(window))
+                return; // let the other workspaces 'window-added' handler take over
+
+            this._maximizeInSingleWindowWorkspace(window);
+
+            // The app opening overlay waits for the window that opened the
+            // workspace, not for its dialogs
+            if (windowData.shouldHaveOwnWorkspace) {
+                const frameRect = window.get_frame_rect();
+                const workArea = window.get_work_area_current_monitor();
+                const rectGood = frameRect.width === workArea.width && frameRect.height === workArea.height;
+                const shouldWaitForSizeChange = window.maximized_vertically && window.maximized_horizontally && !rectGood;
+
+                const isWayland = window.toString().includes('MetaWindowWayland');
+                if (isWayland && (!window.get_compositor_private() || !window.get_compositor_private().visible))
+                    workspace._waitForWindowToShow = true;
+
+                if (shouldWaitForSizeChange) {
+                    workspace._waitForWindowToMaximize = true;
+
+                    if (!workspace._waitForWindowToShow) {
+                        workspace._animateOutTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 5000, () => {
+                            delete workspace._waitForWindowToMaximize;
+                            delete workspace._animateOutTimeoutId;
+                            this._animateOutStartupOverlay(workspace);
+                            return GLib.SOURCE_REMOVE;
+                        });
+                    }
+                } else if (!workspace._waitForWindowToShow) {
+                    this._animateOutStartupOverlay(workspace);
+                } else {
+                    // we'll wait for the "shown" signal and then animate out
+                }
+            }
+
+            window.set_can_grab(this._windowShouldBeGrabbable(window));
         } else {
-            // Assume workspaces are only removed sequentially
-            // (e.g. 2,3,4 - not 2,4,7)
-            let removedIndex;
-            const removedNum = oldNumWorkspaces - newNumWorkspaces;
-            for (let w = 0; w < oldNumWorkspaces; w++) {
-                const workspace = workspaceManager.get_workspace_by_index(w);
-                if (this._workspaces[w] !== workspace) {
-                    removedIndex = w;
+            const workspaceManager = global.workspace_manager;
+
+            /* We always want one empty workspace at the end of the strip */
+            if (!this._updatesBlocked && workspace.workspace_index === this._workspaces.length - 1)
+                workspaceManager.append_new_workspace(false, global.get_current_time());
+        }
+
+        // doesn't hurt to notify this a bit more often than necessary
+        if (this._workspaces.length === 1)
+            this.notify('zero-open-windows');
+    }
+
+    _windowRemovedFromWorkspace(workspace, window) {
+        if (!window._laterDone) {
+            const laters = global.compositor.get_laters();
+            laters.remove(window._addedLater);
+            delete window._addedLater;
+
+            /* Window got removed so quickly again the MetaLater didn't even
+             * execute, let's pretend nothing happened.
+             */
+            return;
+        }
+
+        if (!Meta.prefs_get_dynamic_workspaces())
+            return;
+
+        /* Stickies don't count as real windows */
+        if (window.on_all_workspaces)
+            return;
+
+        const workspaceEmpty = !this._workspaceHasOwnWindows(workspace);
+
+        if (workspaceEmpty) {
+            if (workspace._splashscreenGraceTimeoutId)
+                throw new Error();
+
+            /* If the last window that got closed is a temporary one (like a
+             * splashscreen), we leave the workspace around for a bit in case
+             * the app maps another window.
+             */
+            if (window.window_type === Meta.WindowType.SPLASHSCREEN) {
+                workspace._splashscreenGraceTimeoutId = GLib.timeout_add(
+                    GLib.PRIORITY_DEFAULT, SPLASHSCREEN_GRACE_TIME_MS, () => {
+                        delete workspace._splashscreenGraceTimeoutId;
+                        this._maybeRemoveWorkspace(workspace);
+
+                        return GLib.SOURCE_REMOVE;
+                    });
+            } else {
+                if (window._content && !Main.overview.visible) {
+                    const actorClone = new St.Widget({content: window._content});
+                    actorClone.set_position(window._rect.x, window._rect.y);
+                    actorClone.set_size(window._rect.width, window._rect.height);
+                    actorClone.set_pivot_point(0.5, 0.5);
+
+                    Main.uiGroup.add_child(actorClone);
+                    Main.uiGroup.set_child_above_sibling(actorClone, Main.layoutManager.overviewGroup);
+                    actorClone.ease({
+                        delay: 0,
+                        opacity: 0,
+                        duration: 230,
+                        mode: Clutter.AnimationMode.LINEAR,
+                        onStopped: () => actorClone.destroy(),
+                    });
+                }
+
+                this._scheduleWorkspaceRemoval(workspace);
+            }
+        }
+    }
+
+    maybeCreateWorkspaceForWindow(time, app, existingIcon) {
+        if (!this._useSingleWindowWorkspaces)
+            return null;
+
+        if (!Meta.prefs_get_dynamic_workspaces())
+            return null;
+
+        let newWorkspace;
+
+        /* The default workspace always exists, if it's empty and not
+         * reserved already, use it.
+         */
+        if (this._workspaces.length === 1 &&
+            !this._workspaces[0]._startupSequenceTimeoutId &&
+            !this._workspaces[0]._splashscreenGraceTimeoutId &&
+            !this._workspaces[0]._newTilingWorkspaceTimeoutId &&
+            !this._workspaceHasOwnWindows(this._workspaces[0])) {
+            newWorkspace = this._workspaces[0];
+        } else {
+            const workspaceManager = global.workspace_manager;
+            const activeWsIndex = workspaceManager.get_active_workspace_index();
+
+            newWorkspace = workspaceManager.append_new_workspace(false, time);
+            workspaceManager.reorder_workspace(newWorkspace, activeWsIndex + 1);
+        }
+
+        newWorkspace.activate(time);
+
+        /* If no window or startup sequence appears within five seconds,
+         * we remove the workspace again.
+         */
+        newWorkspace._newTilingWorkspaceTimeoutId =
+            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+                delete newWorkspace._newTilingWorkspaceTimeoutId;
+                this._maybeRemoveWorkspace(newWorkspace);
+
+                return GLib.SOURCE_REMOVE;
+            });
+
+        const animationActor = new AppStartupAnimation(app, newWorkspace);
+        Main.uiGroup.add_child(animationActor);
+        Main.uiGroup.set_child_above_sibling(animationActor, Main.layoutManager.overviewGroup);
+
+        animationActor.animateIn(existingIcon);
+
+        newWorkspace._appOpeningOverlay = animationActor;
+
+        if (newWorkspace.index() === 0)
+            this.notify('zero-open-windows');
+
+        return newWorkspace;
+    }
+
+    getStartupAnimationForWorkspace(workspace) {
+        return workspace._appOpeningOverlay;
+    }
+
+    _workspaceAdded(workspaceManager, index) {
+        const newWorkspace = workspaceManager.get_workspace_by_index(index);
+
+        this._workspaces.splice(index, 0, newWorkspace);
+
+        newWorkspace.connectObject(
+            'window-added', this._windowAddedToWorkspace.bind(this),
+            'window-removed', this._windowRemovedFromWorkspace.bind(this),
+            this);
+    }
+
+    _workspaceRemoved(workspaceManager, index) {
+        if (!this._workspaces[index])
+            throw new Error();
+
+        if (this._workspaces[index]._startupSequenceTimeoutId)
+            throw new Error();
+
+        if (this._workspaces[index]._splashscreenGraceTimeoutId)
+            throw new Error();
+
+        if (this._workspaces[index]._newTilingWorkspaceTimeoutId)
+            throw new Error();
+
+        if (this._workspaces[index]._appOpeningOverlay)
+            throw new Error();
+
+        if (this._workspaces[index]._removeWorkspaceId) {
+            GLib.source_remove(this._workspaces[index]._removeWorkspaceId);
+            delete this._workspaces[index]._removeWorkspaceId;
+        }
+
+        this._workspaces.splice(index, 1);
+    }
+
+    _workspaceSwitched(shellwm, fromIndex, _toIndex, _direction) {
+        if (!Meta.prefs_get_dynamic_workspaces())
+            return;
+
+        const workspaceManager = global.workspace_manager;
+
+        if (!this._useSingleWindowWorkspaces)
+            this._maybeRemoveWorkspace(workspaceManager.get_workspace_by_index(fromIndex));
+    }
+
+    _startupSequenceChanged(_windowTracker, _startupSequence) {
+        if (!Meta.prefs_get_dynamic_workspaces())
+            return;
+
+        /* Note that the way startup sequences work is quite sub-optimal
+         * right now: The workspace index gets set once when creating the
+         * sequence and it won't get updated if workspaces change. That
+         * means the index might be outdated and the window will open on
+         * the wrong workspace.
+         */
+
+        const sequences = Shell.WindowTracker.get_default().get_startup_sequences();
+
+        this._workspaces.slice().forEach((workspace, i) => {
+            let isStartingUp = false;
+
+            for (const sequence of sequences) {
+                if (!sequence.get_completed() && sequence.get_workspace() === i) {
+                    isStartingUp = true;
                     break;
                 }
             }
 
-            const lostWorkspaces = this._workspaces.splice(removedIndex, removedNum);
-            lostWorkspaces.forEach(workspace => workspace.disconnectObject(this));
-        }
+            if (isStartingUp) {
+                if (workspace._newTilingWorkspaceTimeoutId) {
+                    GLib.source_remove(workspace._newTilingWorkspaceTimeoutId);
+                    delete workspace._newTilingWorkspaceTimeoutId;
+                }
 
-        this._queueCheckWorkspaces();
+                /* Startup sequences can take veeery long to time out, so we use our own here */
+                if (!workspace._startupSequenceTimeoutId) {
+                    workspace._startupSequenceTimeoutId = GLib.timeout_add(
+                        GLib.PRIORITY_DEFAULT, 10000, () => {
+                            delete workspace._startupSequenceTimeoutId;
+                            this._maybeRemoveWorkspace(workspace);
 
-        return false;
+                            return GLib.SOURCE_REMOVE;
+                        });
+                }
+            } else if (workspace._startupSequenceTimeoutId) {
+                GLib.source_remove(workspace._startupSequenceTimeoutId);
+                delete workspace._startupSequenceTimeoutId;
+                this._maybeRemoveWorkspace(workspace);
+            }
+        });
     }
-}
+});
 
 export const TilePreview = GObject.registerClass(
 class TilePreview extends St.Widget {
@@ -868,9 +1596,6 @@ export class WindowManager {
             if ((allowedModes & Main.actionMode) === 0)
                 return Clutter.EVENT_PROPAGATE;
 
-            if (this._workspaceAnimation.canHandleScrollEvent(event))
-                return Clutter.EVENT_PROPAGATE;
-
             const {compositorModifiers} = global.display;
             if ((event.get_state() & compositorModifiers) !== compositorModifiers)
                 return Clutter.EVENT_PROPAGATE;
@@ -900,8 +1625,15 @@ export class WindowManager {
 
         this._windowMenuManager = new WindowMenu.WindowMenuManager();
 
-        if (Main.sessionMode.hasWorkspaces)
-            this._workspaceTracker = new WorkspaceTracker(this);
+        if (Main.sessionMode.hasWorkspaces) {
+            this.workspaceTracker = new WorkspaceTracker();
+
+            Main.layoutManager.bind_property_full('size-class',
+                this.workspaceTracker, 'single-window-workspaces',
+                GObject.BindingFlags.SYNC_CREATE,
+                (_bind, sizeClass) => [true, sizeClass === SizeClass.XSMALL],
+                null);
+        }
 
         const allowedModes = Shell.ActionMode.NORMAL;
         const topDragGesture = new Shell.EdgeDragGesture({
@@ -928,12 +1660,11 @@ export class WindowManager {
 
         global.stage.add_action(topDragGesture);
 
-        this._workspaceAnimation =
-            new WorkspaceAnimation.WorkspaceAnimationController();
-
         this._shellwm.connect('kill-switch-workspace', () => {
-            this._workspaceAnimation.cancelSwitchAnimation();
-            this._switchWorkspaceDone();
+            if (this._inhibitWorkspaceSwitch)
+                return;
+
+            Main.overview.cancelSwitchWorkspace();
         });
     }
 
@@ -1020,58 +1751,18 @@ export class WindowManager {
         if (!Meta.prefs_get_dynamic_workspaces())
             return;
 
-        workspaceManager.append_new_workspace(false, global.get_current_time());
-
-        const windows = global.get_window_actors().map(a => a.meta_window);
-
-        // To create a new workspace, we slide all the windows on workspaces
-        // below us to the next workspace, leaving a blank workspace for us
-        // to recycle.
-        windows.forEach(window => {
-            // If the window is attached to an ancestor, we don't need/want
-            // to move it
-            if (window.get_transient_for() != null)
-                return;
-            // Same for OR windows
-            if (window.is_override_redirect())
-                return;
-            // Sticky windows don't need moving, in fact moving would
-            // unstick them
-            if (window.on_all_workspaces)
-                return;
-            // Windows on workspaces below pos don't need moving
-            const index = window.get_workspace().index();
-            if (index < pos)
-                return;
-            window.change_workspace_by_index(index + 1, true);
-        });
-
-        // If the new workspace was inserted before the active workspace,
-        // activate the workspace to which its windows went
-        const activeIndex = workspaceManager.get_active_workspace_index();
-        if (activeIndex >= pos) {
-            const newWs = workspaceManager.get_workspace_by_index(activeIndex + 1);
-            this._blockAnimations = true;
-            newWs.activate(global.get_current_time());
-            this._blockAnimations = false;
-        }
-    }
-
-    keepWorkspaceAlive(workspace, duration) {
-        if (!this._workspaceTracker)
-            return;
-
-        this._workspaceTracker.keepWorkspaceAlive(workspace, duration);
+        const newWs = workspaceManager.append_new_workspace(false, global.get_current_time());
+        workspaceManager.reorder_workspace(newWs, pos);
     }
 
     blockWorkspaceUpdates() {
         if (++this._blockCount > 1)
             return;
 
-        if (!this._workspaceTracker)
+        if (!this.workspaceTracker)
             return;
 
-        this._workspaceTracker.blockUpdates();
+        this.workspaceTracker.blockUpdates();
     }
 
     unblockWorkspaceUpdates() {
@@ -1085,10 +1776,10 @@ export class WindowManager {
         if (this._blockCount !== 0)
             return;
 
-        if (!this._workspaceTracker)
+        if (!this.workspaceTracker)
             return;
 
-        this._workspaceTracker.unblockUpdates();
+        this.workspaceTracker.unblockUpdates();
     }
 
     skipNextEffect(actor) {
@@ -1133,7 +1824,7 @@ export class WindowManager {
 
     _shouldAnimate() {
         const overviewOpen = Main.overview.visible && !Main.overview.closing;
-        return !(overviewOpen || this._workspaceAnimation.gestureActive);
+        return !overviewOpen;
     }
 
     _shouldAnimateActor(actor, types) {
@@ -1296,6 +1987,7 @@ export class WindowManager {
     _sizeChangeWindow(shellwm, actor, whichChange, oldFrameRect, _oldBufferRect) {
         const types = [Meta.WindowType.NORMAL];
         const shouldAnimate =
+            !this.workspaceTracker.singleWindowWorkspaces &&
             this._shouldAnimateActor(actor, types) &&
             oldFrameRect.width > 0 &&
             oldFrameRect.height > 0;
@@ -1508,6 +2200,11 @@ export class WindowManager {
 
         switch (this._getAnimationWindowType(actor)) {
         case Meta.WindowType.NORMAL:
+            if (this.workspaceTracker.singleWindowWorkspaces) {
+                shellwm.completed_map(actor);
+                return;
+            }
+
             actor.set_pivot_point(0.5, 1.0);
             if (useMotion) {
                 actor.scale_x = 0.01;
@@ -1577,6 +2274,15 @@ export class WindowManager {
             Meta.WindowType.DIALOG,
             Meta.WindowType.MODAL_DIALOG,
         ];
+
+        if (this.workspaceTracker.singleWindowWorkspaces) {
+            window._rect = window.get_frame_rect();
+            window._content = actor.paint_to_content(window._rect);
+
+            shellwm.completed_destroy(actor);
+            return;
+        }
+
         if (!this._shouldAnimateActor(actor, types)) {
             shellwm.completed_destroy(actor);
             return;
@@ -1659,26 +2365,13 @@ export class WindowManager {
         return !(this._allowedKeybindings[binding.get_name()] & Main.actionMode);
     }
 
-    _switchWorkspace(shellwm, from, to, direction) {
-        if (!Main.sessionMode.hasWorkspaces || !this._shouldAnimate()) {
+    _switchWorkspace(shellwm, _from, _to, _direction) {
+        if (!Main.sessionMode.hasWorkspaces || this._inhibitWorkspaceSwitch) {
             shellwm.completed_switch_workspace();
             return;
         }
-
-        this._switchInProgress = true;
-
-        this._workspaceAnimation.animateSwitch(from, to, direction, () => {
-            this._shellwm.completed_switch_workspace();
-            this._switchInProgress = false;
-        });
-    }
-
-    _switchWorkspaceDone() {
-        if (!this._switchInProgress)
-            return;
-
-        this._shellwm.completed_switch_workspace();
-        this._switchInProgress = false;
+        Main.overview.switchToActiveWorkspace(true, () =>
+            shellwm.completed_switch_workspace());
     }
 
     _showTilePreview(shellwm, window, tileRect, monitorIndex) {
@@ -1865,10 +2558,10 @@ export class WindowManager {
 
         if (!Main.overview.visible) {
             if (this._workspaceSwitcherPopup == null) {
-                this.blockWorkspaceUpdates();
+                this.workspaceTracker.blockUpdates();
                 this._workspaceSwitcherPopup = new WorkspaceSwitcherPopup.WorkspaceSwitcherPopup();
                 this._workspaceSwitcherPopup.connect('destroy', () => {
-                    this.unblockWorkspaceUpdates();
+                    this.workspaceTracker.unblockUpdates();
                     this._workspaceSwitcherPopup = null;
                     this._isWorkspacePrepended = false;
                 });
@@ -1889,15 +2582,19 @@ export class WindowManager {
         if (!Main.sessionMode.hasWorkspaces)
             return;
 
-        if (!workspace.active) {
-            // This won't have any effect for "always sticky" windows
-            // (like desktop windows or docks)
+        const transientFor = window.get_transient_for();
+        if (transientFor)
+            window = transientFor;
 
-            this._workspaceAnimation.movingWindow = window;
+        if (!workspace.active) {
+            this._inhibitWorkspaceSwitch = true;
             window.change_workspace(workspace);
 
             global.display.clear_mouse_mode();
             workspace.activate_with_focus(window, global.get_current_time());
+            Main.overview.switchToActiveWorkspace(true, () => {
+                delete this._inhibitWorkspaceSwitch;
+            }, window);
         }
     }
 

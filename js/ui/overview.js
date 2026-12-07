@@ -17,6 +17,7 @@ import * as Main from './main.js';
 import * as OverviewControls from './overviewControls.js';
 import * as SwipeTracker from './swipeTracker.js';
 import * as WindowManager from './windowManager.js';
+import * as WindowPreview from './windowPreview.js';
 import * as WorkspaceThumbnail from './workspaceThumbnail.js';
 
 const DND_WINDOW_SWITCH_TIMEOUT = 750;
@@ -77,7 +78,7 @@ class OverviewActor extends St.BoxLayout {
     }
 });
 
-const OverviewShownState = {
+export const OverviewShownState = {
     HIDDEN: 'HIDDEN',
     HIDING: 'HIDING',
     SHOWING: 'SHOWING',
@@ -158,16 +159,6 @@ export class Overview extends Signals.EventEmitter {
         this._visibleTarget = false;
         this._shownState = OverviewShownState.HIDDEN;
 
-        // During transitions, we raise this to the top to avoid having the overview
-        // area be reactive; it causes too many issues such as double clicks on
-        // Dash elements, or mouseover handlers in the workspaces.
-        this._coverPane = new Clutter.Actor({
-            opacity: 0,
-            reactive: true,
-        });
-        Main.layoutManager.overviewGroup.add_child(this._coverPane);
-        this._coverPane.hide();
-
         // XDND
         this._dragMonitor = {
             dragMotion: this._onDragMotion.bind(this),
@@ -192,11 +183,19 @@ export class Overview extends Signals.EventEmitter {
 
     _sessionUpdated() {
         const {hasOverview} = Main.sessionMode;
-        if (!hasOverview)
+
+        if (this._visible && !hasOverview) {
+            this._wasVisible = true;
             this.hide();
+        }
 
         this.isDummy = !hasOverview;
         this._createOverview();
+
+        if (hasOverview && this._wasVisible) {
+            delete this._wasVisible;
+            this.show(2);
+        }
     }
 
     // The members we construct that are implemented in JS might
@@ -213,9 +212,6 @@ export class Overview extends Signals.EventEmitter {
         this._overview._delegate = this;
         Main.layoutManager.overviewGroup.add_child(this._overview);
 
-        Main.layoutManager.connect('monitors-changed', this._relayout.bind(this));
-        this._relayout();
-
         Main.wm.addKeybinding(
             'toggle-overview',
             new Gio.Settings({schema_id: WindowManager.SHELL_KEYBINDINGS_SCHEMA}),
@@ -223,20 +219,102 @@ export class Overview extends Signals.EventEmitter {
             Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
             this.toggle.bind(this));
 
-        const swipeTracker = new SwipeTracker.SwipeTracker(global.stage,
+        const threeFingerOverviewGesture = new SwipeTracker.SwipeTracker(global.stage,
             Clutter.Orientation.VERTICAL,
             Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
             {
                 allowDrag: false,
                 allowScroll: false,
-                name: 'Overview swipe tracker',
-                phase: Clutter.EventPhase.CAPTURE,
+                pickupOnPress: false,
+                name: 'Three finger overview gesture',
             });
-        swipeTracker.orientation = Clutter.Orientation.VERTICAL;
-        swipeTracker.connect('begin', this._gestureBegin.bind(this));
-        swipeTracker.connect('update', this._gestureUpdate.bind(this));
-        swipeTracker.connect('end', this._gestureEnd.bind(this));
-        this._swipeTracker = swipeTracker;
+        threeFingerOverviewGesture.connect('begin', this._overviewGestureBegin.bind(this));
+        threeFingerOverviewGesture.connect('update', this._overviewGestureUpdate.bind(this));
+        threeFingerOverviewGesture.connect('end', this._overviewGestureEnd.bind(this));
+        this._threeFingerOverviewGesture = threeFingerOverviewGesture;
+
+        const threeFingerWorkspacesGesture = new SwipeTracker.SwipeTracker(global.stage,
+            Clutter.Orientation.HORIZONTAL,
+            Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
+            {
+                allowDrag: false,
+                pickupOnPress: false,
+                name: 'Three finger workspaces gesture',
+            });
+        threeFingerWorkspacesGesture.connect('begin', this._workspacesGestureBegin.bind(this));
+        threeFingerWorkspacesGesture.connect('update', this._workspacesGestureUpdate.bind(this));
+        threeFingerWorkspacesGesture.connect('end', this._workspacesGestureEnd.bind(this));
+        this._threeFingerWorkspacesGesture = threeFingerWorkspacesGesture;
+
+        global.display.bind_property('compositor-modifiers',
+            this._threeFingerWorkspacesGesture, 'scroll-modifiers',
+            GObject.BindingFlags.SYNC_CREATE);
+
+        this._threeFingerOverviewGesture.make2d(this._threeFingerWorkspacesGesture);
+
+        const singleFingerOverviewGesture = new SwipeTracker.SwipeTracker(global.stage,
+            Clutter.Orientation.VERTICAL,
+            Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
+            {
+                allowScroll: false,
+                pickupOnPress: false,
+                name: 'Single finger overview gesture',
+            });
+        singleFingerOverviewGesture.connect('begin', this._overviewGestureBegin.bind(this));
+        singleFingerOverviewGesture.connect('update', this._overviewGestureUpdate.bind(this));
+        singleFingerOverviewGesture.connect('end', this._overviewGestureEnd.bind(this));
+        this._singleFingerOverviewGesture = singleFingerOverviewGesture;
+
+        const allowedModes = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
+        this._singleFingerOverviewEdgeDrag = new Shell.EdgeDragGesture({
+            name: 'edge drag overview',
+            side: St.Side.BOTTOM,
+        });
+        this._singleFingerOverviewEdgeDrag.connect('may-recognize', () => {
+            return allowedModes & Main.actionMode;
+        });
+        global.stage.add_action(this._singleFingerOverviewEdgeDrag);
+        this._singleFingerOverviewGesture._panGesture.require_recognize_of(this._singleFingerOverviewEdgeDrag);
+        this._singleFingerOverviewEdgeDrag.can_not_cancel(this._singleFingerOverviewGesture._panGesture);
+
+        Main.wm.workspaceTracker.connect('notify::zero-open-windows', () => {
+            this._threeFingerOverviewGesture.enabled = !Main.wm.workspaceTracker.zeroOpenWindows;
+            this._singleFingerOverviewGesture.enabled = !Main.wm.workspaceTracker.zeroOpenWindows;
+        });
+
+        this._threeFingerOverviewGesture.enabled = !Main.wm.workspaceTracker.zeroOpenWindows;
+        this._singleFingerOverviewGesture.enabled = !Main.wm.workspaceTracker.zeroOpenWindows;
+
+        const singleFingerWorkspacesGesture = new SwipeTracker.SwipeTracker(global.stage,
+            Clutter.Orientation.HORIZONTAL,
+            Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
+            {
+                name: 'Single finger workspaces gesture',
+                pickupOnPress: false,
+            });
+        singleFingerWorkspacesGesture.connect('begin', this._workspacesGestureBegin.bind(this));
+        singleFingerWorkspacesGesture.connect('update', this._workspacesGestureUpdate.bind(this));
+        singleFingerWorkspacesGesture.connect('end', this._workspacesGestureEnd.bind(this));
+        this._singleFingerWorkspacesGesture = singleFingerWorkspacesGesture;
+
+        this._singleFingerWorkspacesGesture._panGesture.require_recognize_of(this._singleFingerOverviewEdgeDrag);
+        this._singleFingerOverviewEdgeDrag.can_not_cancel(this._singleFingerWorkspacesGesture._panGesture);
+
+        this._singleFingerOverviewGesture.make2d(this._singleFingerWorkspacesGesture);
+
+        const workspaceManager = global.workspace_manager;
+
+        workspaceManager.connectObject('notify::layout-rows', () => {
+            this._threeFingerWorkspacesGesture.enabled =
+                workspaceManager.layoutRows !== -1;
+            this._singleFingerWorkspacesGesture.enabled =
+                workspaceManager.layoutRows !== -1;
+        }, this);
+
+        this._threeFingerWorkspacesGesture.enabled =
+            workspaceManager.layoutRows !== -1;
+        this._singleFingerWorkspacesGesture.enabled =
+            workspaceManager.layoutRows !== -1;
     }
 
     _changeShownState(state) {
@@ -247,6 +325,12 @@ export class Overview extends Signals.EventEmitter {
             throw new Error('Invalid overview shown transition from ' +
                 `${this._shownState} to ${state}`);
         }
+
+        if (state === OverviewShownState.SHOWN)
+            this._singleFingerOverviewEdgeDrag.enabled = false;
+
+        if (state === OverviewShownState.HIDING)
+            this._singleFingerOverviewEdgeDrag.enabled = true;
 
         if (this._shownState === OverviewShownState.HIDDEN)
             global.compositor.disable_unredirect();
@@ -330,16 +414,6 @@ export class Overview extends Signals.EventEmitter {
         return Clutter.EVENT_PROPAGATE;
     }
 
-    _relayout() {
-        // To avoid updating the position and size of the workspaces
-        // we just hide the overview. The positions will be updated
-        // when it is next shown.
-        this.hide();
-
-        this._coverPane.set_position(0, 0);
-        this._coverPane.set_size(global.screen_width, global.screen_height);
-    }
-
     _onRestacked() {
         const stack = global.get_window_actors();
         const stackIndices = {};
@@ -352,46 +426,168 @@ export class Overview extends Signals.EventEmitter {
         this.emit('windows-restacked', stackIndices);
     }
 
-    _gestureBegin(tracker) {
-        this._overview.controls.gestureBegin(tracker);
-    }
-
-    _gestureUpdate(tracker, progress) {
-        if (progress === 0)
-            return;
-
-        if (!this._shown) {
+    _overviewGestureBegin(tracker) {
+        const hidden = !this._shown;
+        if (hidden) {
             this._shown = true;
             this._visible = true;
             this._visibleTarget = true;
 
-            Main.layoutManager.overviewGroup.set_child_above_sibling(
-                this._coverPane, null);
-            this._coverPane.show();
-            this._changeShownState(OverviewShownState.SHOWING);
-
             Main.layoutManager.showOverview();
-            this._syncGrab();
+            if (!this._syncGrab())
+                return;
 
             this._animationInProgress = true;
         }
 
-        this._overview.controls.gestureProgress(progress);
+        // The gesture can also take over an overview that is hiding, or one
+        // that the workspaces gesture showed
+        delete this._shownForWorkspacesGesture;
+        this._visible = true;
+        this._visibleTarget = true;
+
+        this._overview.controls.overviewGestureBegin(tracker);
+
+        if (hidden)
+            this._changeShownState(OverviewShownState.SHOWING);
     }
 
-    _gestureEnd(tracker, duration, endProgress) {
-        let onComplete;
+    _overviewGestureUpdate(tracker, progress) {
+        if (progress === 0)
+            return;
+
+        this._overview.controls.overviewGestureProgress(tracker, progress);
+    }
+
+    _overviewGestureEnd(tracker, duration, endProgress, endCb) {
+        let onStopped;
         if (endProgress === 0) {
+            this._animationInProgress = true;
             this._shown = false;
             this._visibleTarget = false;
             this._changeShownState(OverviewShownState.HIDING);
             Main.panel.style = `transition-duration: ${duration}ms;`;
-            onComplete = () => this._hideDone();
+
+            onStopped = finished => {
+                endCb();
+                if (finished)
+                    this._hideDone();
+            };
         } else {
-            onComplete = () => this._showDone();
+            onStopped = finished => {
+                endCb();
+                if (finished)
+                    this._showDone();
+            };
         }
 
-        this._overview.controls.gestureEnd(endProgress, duration, onComplete);
+        this._overview.controls.overviewGestureEnd(endProgress, duration, onStopped);
+    }
+
+    _workspacesGestureBegin(tracker, monitor) {
+        const hidden = !this._shown;
+        if (hidden) {
+            this._shownForWorkspacesGesture = true;
+
+            this._shown = true;
+            this._animationInProgress = true;
+
+            Main.layoutManager.showOverview();
+            if (!this._syncGrab())
+                return;
+        }
+
+        this._overview.controls.workspacesGestureBegin(tracker, monitor);
+
+        if (hidden)
+            this._changeShownState(OverviewShownState.SHOWING);
+    }
+
+    _workspacesGestureUpdate(tracker, progress) {
+        this._overview.controls.workspacesGestureProgress(tracker, progress);
+    }
+
+    _workspacesGestureEnd(tracker, duration, endProgress, endCb) {
+        let onStopped = _finished => {
+            endCb();
+        };
+
+        if (this._shownForWorkspacesGesture) {
+            this._animationInProgress = true;
+            this._shown = false;
+            this._changeShownState(OverviewShownState.HIDING);
+            Main.panel.style = `transition-duration: ${duration}ms;`;
+
+            onStopped = finished => {
+                endCb();
+
+                if (finished) {
+                    this._hideDone();
+
+                    delete this._shownForWorkspacesGesture;
+                }
+            };
+        }
+
+        this._overview.controls.workspacesGestureEnd(tracker, duration, endProgress, onStopped);
+    }
+
+    cancelSwitchWorkspace() {
+        this._overview.controls.cancelSwitchToActiveWorkspace();
+    }
+
+    switchToActiveWorkspace(animate, onStopped, onTopWindow = null) {
+        if (this._animationInProgress) {
+            onStopped(true);
+            return;
+        }
+
+        let clone = null;
+        if (onTopWindow) {
+            onTopWindow._hideFromOverview = true;
+
+            clone = new WindowPreview.WindowPreview(onTopWindow, null, null);
+            clone.overlay_enabled = false;
+            clone.x = clone.boundingBox.x;
+            clone.y = clone.boundingBox.y;
+
+            Main.uiGroup.add_child(clone);
+        }
+
+        let stoppedCb = finished => {
+            if (onTopWindow) {
+                clone.destroy();
+                delete onTopWindow._hideFromOverview;
+            }
+
+            onStopped(finished);
+        };
+
+        if (!this._shown) {
+            this._shown = true;
+            this._animationInProgress = true;
+            Main.layoutManager.showOverview();
+            this._changeShownState(OverviewShownState.SHOWING);
+            this._changeShownState(OverviewShownState.HIDING);
+
+            if (!this._syncGrab())
+                return;
+
+            stoppedCb = finished => {
+                if (onTopWindow) {
+                    clone.destroy();
+                    delete onTopWindow._hideFromOverview;
+                }
+
+                this._shown = false;
+                Main.panel.style = 'transition-duration: 0ms;';
+                this._hideDone();
+
+                onStopped(finished);
+            };
+        }
+
+        this._overview.controls.switchToActiveWorkspace(true, stoppedCb);
     }
 
     beginItemDrag(source) {
@@ -403,10 +599,10 @@ export class Overview extends Signals.EventEmitter {
         this.emit('item-drag-cancelled', source);
     }
 
-    endItemDrag(source) {
+    endItemDrag(source, target) {
         if (!this._inItemDrag)
             return;
-        this.emit('item-drag-end', source);
+        this.emit('item-drag-end', source, target);
         this._inItemDrag = false;
     }
 
@@ -510,10 +706,6 @@ export class Overview extends Signals.EventEmitter {
         this._visibleTarget = true;
         this._activationTime = GLib.get_monotonic_time() / GLib.USEC_PER_SEC;
 
-        Main.layoutManager.overviewGroup.set_child_above_sibling(
-            this._coverPane, null);
-        this._coverPane.show();
-
         this._overview.prepareToEnterOverview();
         this._changeShownState(OverviewShownState.SHOWING);
         this._overview.animateToOverview(state, () => this._showDone());
@@ -521,7 +713,6 @@ export class Overview extends Signals.EventEmitter {
 
     _showDone() {
         this._animationInProgress = false;
-        this._coverPane.hide();
 
         if (this._shownState !== OverviewShownState.SHOWN)
             this._changeShownState(OverviewShownState.SHOWN);
@@ -530,7 +721,11 @@ export class Overview extends Signals.EventEmitter {
         if (!this._shown)
             this._animateNotVisible();
 
-        this._syncGrab();
+        if (!this._syncGrab())
+            return;
+
+        this._threeFingerWorkspacesGesture.allowLongSwipes = true;
+        this._singleFingerWorkspacesGesture.allowLongSwipes = true;
     }
 
     // hide:
@@ -567,20 +762,24 @@ export class Overview extends Signals.EventEmitter {
         this._animationInProgress = true;
         this._visibleTarget = false;
 
-        Main.layoutManager.overviewGroup.set_child_above_sibling(
-            this._coverPane, null);
-        this._coverPane.show();
-
         this._overview.prepareToLeaveOverview();
         this._changeShownState(OverviewShownState.HIDING);
         this._overview.animateFromOverview(() => this._hideDone());
     }
 
-    _hideDone() {
-        this._coverPane.hide();
+    async _hideDone() {
+        const workspaceStartupAnimation =
+            Main.wm.workspaceTracker.getStartupAnimationForWorkspace(global.workspace_manager.get_active_workspace());
+
+        if (workspaceStartupAnimation)
+            await workspaceStartupAnimation.waitAnimateInFinished();
+
+        this._threeFingerWorkspacesGesture.allowLongSwipes = false;
+        this._singleFingerWorkspacesGesture.allowLongSwipes = false;
 
         this._visible = false;
         this._animationInProgress = false;
+
 
         // Handle any calls to show* while we were hiding
         if (this._shown) {
@@ -594,6 +793,10 @@ export class Overview extends Signals.EventEmitter {
         Main.panel.style = null;
 
         this._syncGrab();
+
+        // disallow hiding and show again, needed for when the screen is turned :/
+        if (Main.wm.workspaceTracker.zeroOpenWindows)
+            this.show(2);
     }
 
     toggle() {

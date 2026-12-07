@@ -26,8 +26,6 @@ const SLIDE_ANIMATION_TIME = 200;
 // placeholder exactly.
 const WORKSPACE_CUT_SIZE = 10;
 
-const WORKSPACE_KEEP_ALIVE_TIME = 100;
-
 const MUTTER_SCHEMA = 'org.gnome.mutter';
 
 /* A layout manager that requests size only for primary_actor, but then allocates
@@ -934,16 +932,6 @@ export const ThumbnailsBox = GObject.registerClass({
                 });
             }
 
-            if (source.app || (!source.app && source.shellWorkspaceLaunch)) {
-                // This new workspace will be automatically removed if the application fails
-                // to open its first window within some time, as tracked by Shell.WindowTracker.
-                // Here, we only add a very brief timeout to avoid the _immediate_ removal of the
-                // workspace while we wait for the startup sequence to load.
-                const workspaceManager = global.workspace_manager;
-                Main.wm.keepWorkspaceAlive(workspaceManager.get_workspace_by_index(newWorkspaceIndex),
-                    WORKSPACE_KEEP_ALIVE_TIME);
-            }
-
             // Start the animation on the workspace (which is actually
             // an old one which just became empty)
             const thumbnail = this._thumbnails[newWorkspaceIndex];
@@ -1288,8 +1276,12 @@ export const ThumbnailsBox = GObject.registerClass({
 
         const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;
 
-        if (this._thumbnails.length === 0) // not visible
+        if (this._thumbnails.length === 0) { // not visible
+            const emptyBox = new Clutter.ActorBox();
+            this._indicator.allocate(emptyBox);
+            this._dropPlaceholder.allocate(emptyBox);
             return;
+        }
 
         const themeNode = this.get_theme_node();
         box = themeNode.get_content_box(box);

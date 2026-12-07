@@ -253,7 +253,7 @@ export const LayoutManager = GObject.registerClass({
         this._startingUp = true;
 
         // Set up stage hierarchy to group all UI actors under one container.
-        this.uiGroup = new UiActor({name: 'uiGroup'});
+        this.uiGroup = new UiActor({name: 'uiGroup', reactive: true});
         this.uiGroup.set_no_layout(true);
 
         global.stage.add_child(this.uiGroup);
@@ -284,6 +284,12 @@ export const LayoutManager = GObject.registerClass({
         global.connect('shutdown', () => {
             const monitorManager = global.backend.get_monitor_manager();
             monitorManager.disconnectObject(this);
+
+            // The keyboardBox lives in the input panel group and carries a
+            // JS-defined MonitorConstraint; destroy it while the JS context
+            // is still alive, or clearing the constraint during stage
+            // destruction calls into a freed vtable.
+            this.keyboardBox.destroy();
 
             const adoptedUiGroupActors = [
                 global.window_group,
@@ -320,6 +326,54 @@ export const LayoutManager = GObject.registerClass({
             }),
         });
         this.addChrome(this.overviewGroup);
+
+        this.bottomPanelBox = new St.Bin({
+            name: 'bottomPanelBox',
+            reactive: true,
+            opacity: Main.sessionMode.hasBottomPanel ? 255 : 0,
+        });
+        const updateBottomPanelHeight = () => {
+            this.bottomPanelBox.height = this.size_class === SizeClass.XSMALL ? -1 : 0;
+        };
+        this.connect('notify::size-class', updateBottomPanelHeight);
+        updateBottomPanelHeight();
+
+        this._bottomPanelInhibitCount = 0;
+
+        this._settings = new Gio.Settings({
+            schema_id: 'org.gnome.desktop.interface',
+        });
+
+        const updateColorScheme = () => {
+            const colorScheme = this._settings.get_string('color-scheme');
+            if (colorScheme === 'prefer-dark')
+                this.bottomPanelBox.add_style_class_name('dark-mode-enabled');
+            else
+                this.bottomPanelBox.remove_style_class_name('dark-mode-enabled');
+        };
+
+        this._settings.connect('changed::color-scheme',
+            updateColorScheme);
+
+        updateColorScheme();
+
+        this.bottomPanelBox.child = new St.Widget({
+            name: 'bottomPanelLine',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        this.addChrome(this.bottomPanelBox, {
+            affectsStruts: true,
+            trackFullscreen: true,
+        });
+
+        this.bottomPanelBox.add_constraint(new Clutter.AlignConstraint({
+            source: this.bottomPanelBox.get_parent(),
+            align_axis: Clutter.AlignAxis.Y_AXIS,
+            factor: 1,
+        }));
 
         this.screenShieldGroup = new St.Widget({
             name: 'screenShieldGroup',
@@ -361,10 +415,10 @@ export const LayoutManager = GObject.registerClass({
         global.stage.remove_child(inputPanelGroup);
         this.uiGroup.add_child(inputPanelGroup);
 
-        this.keyboardBox = new St.BoxLayout({
+        this.keyboardBox = new St.Widget({
+            layout_manager: new Clutter.BinLayout(),
             name: 'keyboardBox',
-            reactive: true,
-            track_hover: true,
+            visible: false,
         });
         inputPanelGroup.add_child(this.keyboardBox);
         this._keyboardHeightNotifyId = 0;
@@ -399,7 +453,7 @@ export const LayoutManager = GObject.registerClass({
         // Need to update struts on new workspaces when they are added
         const workspaceManager = global.workspace_manager;
         workspaceManager.connect('notify::n-workspaces',
-            this._queueUpdateRegions.bind(this));
+            this._updateRegions.bind(this));
 
         const display = global.display;
         display.connect('in-fullscreen-changed',
@@ -419,11 +473,46 @@ export const LayoutManager = GObject.registerClass({
         }));
     }
 
+    inhibitShowBottomPanel() {
+        this._bottomPanelInhibitCount++;
+
+        this.bottomPanelBox.opacity = 0;
+    }
+
+    uninhibitShowBottomPanel() {
+        this._bottomPanelInhibitCount--;
+
+        if (this._bottomPanelInhibitCount === 0)
+            this.maybeShowBottomPanel();
+    }
+
+    maybeShowBottomPanel() {
+        if (Main.overview.visible ||
+            this._bottomPanelInhibitCount > 0 ||
+            !Main.sessionMode.hasBottomPanel)
+            return;
+
+        this.bottomPanelBox.opacity = 255;
+    }
+
     // This is called by Main after everything else is constructed
     init() {
         Main.sessionMode.connect('updated', this._sessionUpdated.bind(this));
 
+        this.keyboardBox.add_constraint(new MonitorConstraint({primary: true}));
         this._doStartupAnimation().catch(logError);
+
+        Main.overview.connect('showing', () => {
+            this.bottomPanelBox.opacity = 0;
+        });
+        Main.overview.connect('hidden', this.maybeShowBottomPanel.bind(this));
+        Main.sessionMode.connect('updated', () => {
+            if (!Main.sessionMode.hasBottomPanel)
+                this.bottomPanelBox.opacity = 0;
+            else
+                this.maybeShowBottomPanel();
+        });
+        global.window_manager.connect('switch-workspace', this.maybeShowBottomPanel.bind(this));
     }
 
     showOverview() {
@@ -644,19 +733,15 @@ export const LayoutManager = GObject.registerClass({
         return promise;
     }
 
-    _updateKeyboardBox() {
-        this.keyboardBox.set_position(
-            this.keyboardMonitor.x,
-            this.keyboardMonitor.y + this.keyboardMonitor.height);
-        this.keyboardBox.set_size(this.keyboardMonitor.width, -1);
-    }
-
     _updateBoxes() {
         if (!this.primaryMonitor)
             return;
 
         this.panelBox.set_position(this.primaryMonitor.x, this.primaryMonitor.y);
         this.panelBox.set_size(this.primaryMonitor.width, -1);
+
+        this.bottomPanelBox.x = this.primaryMonitor.x;
+        this.bottomPanelBox.width = this.primaryMonitor.width;
 
         this.keyboardIndex = this.primaryIndex;
     }
@@ -729,8 +814,20 @@ export const LayoutManager = GObject.registerClass({
     }
 
     _updateSizeClass() {
+        if (this.primaryMonitor && this.primaryMonitor.width > this.primaryMonitor.height)
+            this.uiGroup.add_style_class_name('horizontal');
+        else
+            this.uiGroup.remove_style_class_name('horizontal');
+
         if (this.primaryMonitor) {
-            const sizeClass = this._computeSizeClass();
+            let sizeClass = this._computeSizeClass();
+
+            // Lets the phone layout be tried on larger screens, and the
+            // desktop layout on phones
+            if (this._forceInvertPhoneSizeClass) {
+                sizeClass = sizeClass === SizeClass.XSMALL
+                    ? SizeClass.SMALL : SizeClass.XSMALL;
+            }
 
             if (this._sizeClass !== sizeClass) {
                 this._sizeClass = sizeClass;
@@ -750,6 +847,15 @@ export const LayoutManager = GObject.registerClass({
         if (styleClass)
             this.uiGroup.add_style_class_name(styleClass);
         this._sizeStyleClass = styleClass;
+    }
+
+    set forceInvertPhoneSizeClass(forceInvert) {
+        this._forceInvertPhoneSizeClass = forceInvert;
+        this._updateSizeClass();
+    }
+
+    get forceInvertPhoneSizeClass() {
+        return this._forceInvertPhoneSizeClass;
     }
 
     _monitorsChanged() {
@@ -806,7 +912,6 @@ export const LayoutManager = GObject.registerClass({
 
     set keyboardIndex(v) {
         this._keyboardIndex = v;
-        this._updateKeyboardBox();
     }
 
     get keyboardIndex() {
@@ -889,8 +994,6 @@ export const LayoutManager = GObject.registerClass({
         if (Main.sessionMode.isGreeter) {
             this.panelBox.translation_y = -this.panelBox.height;
         } else {
-            this.keyboardBox.hide();
-
             const monitor = this.primaryMonitor;
 
             if (!Main.sessionMode.hasOverview) {
@@ -953,8 +1056,6 @@ export const LayoutManager = GObject.registerClass({
         this._systemBackground = null;
 
         this._startingUp = false;
-
-        this.keyboardBox.show();
 
         if (!Main.sessionMode.isGreeter) {
             this._showSecondaryBackgrounds();
@@ -1261,6 +1362,10 @@ export const LayoutManager = GObject.registerClass({
         // We don't update the stage input region while in a modal,
         // so queue an update now.
         this._queueUpdateRegions();
+    }
+
+    get starting_up() {
+        return this._startingUp;
     }
 });
 

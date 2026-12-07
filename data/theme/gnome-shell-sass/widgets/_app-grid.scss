@@ -14,6 +14,11 @@ $app_icon_size: 96px;
   page-padding-right: $base_padding * 3;
 }
 
+#uiGroup.xsmall .icon-grid {
+    row-spacing: 0;
+    column-spacing: 0;
+}
+
 /* App Icons */
 
 // items in the app grid and dash
@@ -28,16 +33,19 @@ $app_icon_size: 96px;
   .overview-icon {
     // item with a label
     &.overview-icon-with-label {
-      > StBoxLayout {
-        spacing: $base_padding;
-      }
+      text-shadow: 0px 1px 3px 1px rgba(0,0,0,0.4);
+
+      spacing: 2px;
+      StLabel { @extend %caption; }
     }
+    border-radius: $base_border_radius * 3;
+    color: $system_fg_color;
   }
 }
 
 // app folders
 .app-folder {
-  @include tile_button($bg:$system_base_color, $raised: true);
+  @include tile_button($bg:$system_base_color);
 }
 
 // Running app indicator (also shown in dash)
@@ -50,6 +58,8 @@ $app_icon_size: 96px;
 }
 
 .app-folder-dialog-container {
+  margin: $base_margin*6;
+
   // pad the top with panel height so the folder doesn't overlap the panel on smaller resolutions
   padding-top: $panel_height;
 }
@@ -57,7 +67,7 @@ $app_icon_size: 96px;
 // Expanded app folder dialog
 .app-folder-dialog {
 
-  border-radius: $modal_radius * 4;
+  border-radius: $modal_radius * 3;
   background-color: $system_overlay_bg_color;
   color: $system_fg_color;
 
@@ -70,17 +80,18 @@ $app_icon_size: 96px;
   }
 
   & .folder-name-container {
-    padding: $base_padding * 4 $base_padding * 6;
+    padding: 12px 22px;
     padding-bottom: 0;
+    spacing: 6px;
 
     & .folder-name-label,
     & .folder-name-entry {
       @extend %title_1;
+      @include fontsize(16pt);
     }
 
     & .folder-name-entry {
       @extend %system_entry;
-      width: 12em;
     }
   }
 
@@ -105,6 +116,11 @@ $app_icon_size: 96px;
   }
 }
 
+#uiGroup.xsmall .app-folder-dialog {
+  width: 360px;
+  height: 430px;
+}
+
 // Rename popup for app folders
 .rename-folder-popup {
   .rename-folder-popup-item {
@@ -126,6 +142,15 @@ $page_indicator_size: 10px;
     background-color: $system_fg_color;
     transition-duration: 400ms;
   }
+}
+
+// the osk also has page indicators, we only want margin here
+#overviewGroup .page-indicators {
+  margin-top: 12px;
+}
+
+#uiGroup.xsmall #overviewGroup .page-indicators {
+  margin-bottom: 18px;
 }
 
 .apps-scroll-view {
