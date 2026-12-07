@@ -134,6 +134,8 @@ schema = configure_file(
 )
 install_data('00_org.gnome.shell.gschema.override', install_dir: schemadir)
 
+install_data('10_org.gnome.shell.mobile.gschema.override', install_dir: schemadir)
+
 if have_systemd
   unitconf = configuration_data()
   unitconf.set('bindir', bindir)
