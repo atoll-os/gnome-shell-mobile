@@ -103,7 +103,6 @@ export const Button = GObject.registerClass({
         });
 
         this._clickGesture = new Clutter.ClickGesture();
-        this._clickGesture.set_recognize_on_press(true);
         this._clickGesture.connect('recognize', () => {
             this.menu?.toggle();
         });

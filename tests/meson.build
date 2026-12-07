@@ -123,6 +123,9 @@ shell_tests = [
     'name': 'trayIcon',
   },
   {
+    'name': 'lockScreenNotifications',
+  },
+  {
     'name': 'lockScreenOverlay',
     'env': {
       # The shader cache used by the clients can cause writes to the test home
@@ -147,6 +150,14 @@ shell_tests = [
   },
   {
     'name': 'flashlightToggle',
+  },
+  {
+    'name': 'quickSettingsPanelClone',
+    'options': ['--hotplug'],
+  },
+  {
+    'name': 'dateMenuColumns',
+    'options': ['--hotplug'],
   },
 ]
 

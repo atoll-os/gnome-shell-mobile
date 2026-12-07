@@ -3,6 +3,7 @@ import GObject from 'gi://GObject';
 import St from 'gi://St';
 
 import * as Main from './main.js';
+import * as LayoutManager from './layout.js';
 
 export const PopupAnimation = {
     NONE:  0,
@@ -42,10 +43,6 @@ export const BoxPointer = GObject.registerClass({
         this._arrowActor = null;
         this.bin = new St.Bin(binProperties);
         this.add_child(this.bin);
-        this._border = new St.DrawingArea();
-        this._border.connect('repaint', this._drawBorder.bind(this));
-        this.add_child(this._border);
-        this.set_child_above_sibling(this.bin, this._border);
         this._sourceAlignment = 0.5;
 
         this.connect('notify::mapped', () => {
@@ -198,6 +195,9 @@ export const BoxPointer = GObject.registerClass({
     }
 
     _adjustAllocationForArrow(isWidth, minSize, natSize) {
+        if (this._isFullscreen)
+            return [minSize, natSize];
+
         const themeNode = this.get_theme_node();
         const borderWidth = themeNode.get_length('-arrow-border-width');
         minSize += borderWidth * 2;
@@ -234,7 +234,7 @@ export const BoxPointer = GObject.registerClass({
     }
 
     vfunc_allocate(box) {
-        if (this._sourceActor && this._sourceActor.mapped) {
+        if (!this._isFullscreen && this._sourceActor && this._sourceActor.mapped) {
             this._reposition(box);
             this._updateFlip(box);
         }
@@ -243,7 +243,7 @@ export const BoxPointer = GObject.registerClass({
 
         const themeNode = this.get_theme_node();
         const borderWidth = themeNode.get_length('-arrow-border-width');
-        const rise = themeNode.get_length('-arrow-rise');
+        const rise = this._isFullscreen ? 0 : themeNode.get_length('-arrow-rise');
         const childBox = new Clutter.ActorBox();
         const [availWidth, availHeight] = themeNode.get_content_box(box).get_size();
 
@@ -251,7 +251,6 @@ export const BoxPointer = GObject.registerClass({
         childBox.y1 = 0;
         childBox.x2 = availWidth;
         childBox.y2 = availHeight;
-        this._border.allocate(childBox);
 
         childBox.x1 = borderWidth;
         childBox.y1 = borderWidth;
@@ -275,6 +274,9 @@ export const BoxPointer = GObject.registerClass({
     }
 
     _drawBorder(area) {
+        if (this._isFullscreen)
+            return;
+
         const themeNode = this.get_theme_node();
 
         if (this._arrowActor) {
@@ -614,20 +616,16 @@ export const BoxPointer = GObject.registerClass({
     // the Y axis for St.Side.LEFT, St.Side.RIGHT from the top and X axis from
     // the left for St.Side.TOP and St.Side.BOTTOM.
     setArrowOrigin(origin) {
-        if (this._arrowOrigin !== origin) {
+        if (this._arrowOrigin !== origin)
             this._arrowOrigin = origin;
-            this._border.queue_repaint();
-        }
     }
 
     // @actor: an actor relative to which the arrow is positioned.
     // Differently from setPosition, this will not move the boxpointer itself,
     // on the arrow
     setArrowActor(actor) {
-        if (this._arrowActor !== actor) {
+        if (this._arrowActor !== actor)
             this._arrowActor = actor;
-            this._border.queue_repaint();
-        }
     }
 
     _calculateArrowSide(arrowSide) {
@@ -685,5 +683,22 @@ export const BoxPointer = GObject.registerClass({
 
     getArrowHeight() {
         return this.get_theme_node().get_length('-arrow-rise');
+    }
+
+    setFullscreen(fullscreen) {
+        if (fullscreen) {
+            this._fullscreenContraint = new LayoutManager.MonitorConstraint({
+                primary: true,
+            });
+
+            this.add_constraint(this._fullscreenContraint);
+
+            this._isFullscreen = true;
+        } else if (this._isFullscreen) {
+            this.remove_constraint(this._fullscreenContraint);
+
+            delete this._fullscreenContraint;
+            this._isFullscreen = false;
+        }
     }
 });

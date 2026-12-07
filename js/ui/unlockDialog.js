@@ -10,17 +10,16 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Background from './background.js';
+import * as Calendar from './calendar.js';
 import * as Layout from './layout.js';
 import * as Main from './main.js';
-import * as MessageTray from './messageTray.js';
+import {SizeClass} from './layout.js';
 import * as SwipeTracker from './swipeTracker.js';
 import {formatDateWithCFormatString} from '../misc/dateUtils.js';
-import {fixMarkup} from '../misc/util.js';
+import {wiggle} from '../misc/animationUtils.js';
 import * as AuthMenuButton from '../gdm/authMenuButton.js';
 import * as AuthPrompt from '../gdm/authPrompt.js';
 import {AuthPromptStatus} from '../gdm/authPrompt.js';
-import {MprisSource} from './mpris.js';
-import {MediaMessage} from './messageList.js';
 
 const PRIMARY_UNLOCK_METHOD_SECTION_NAME = _('Unlock Options');
 
@@ -31,331 +30,9 @@ const IDLE_TIMEOUT = 2 * 60;
 const HINT_TIMEOUT = 4;
 
 const CROSSFADE_TIME = 300;
-const FADE_OUT_TRANSLATION = 200;
-const FADE_OUT_SCALE = 0.3;
 
 const BLUR_BRIGHTNESS = 0.65;
 const BLUR_RADIUS = 90;
-
-const NotificationsBox = GObject.registerClass({
-    Signals: {'wake-up-screen': {}},
-}, class NotificationsBox extends St.BoxLayout {
-    _init() {
-        super._init({
-            orientation: Clutter.Orientation.VERTICAL,
-            name: 'unlockDialogNotifications',
-        });
-
-        this._notificationBox = new St.BoxLayout({
-            orientation: Clutter.Orientation.VERTICAL,
-            style_class: 'unlock-dialog-notifications-container',
-        });
-
-        this._scrollView = new St.ScrollView({
-            child: this._notificationBox,
-        });
-        this.add_child(this._scrollView);
-
-        this._players = new Map();
-        this._mediaSource = new MprisSource();
-        this._mediaSource.connectObject(
-            'player-added', (o, player) => this._addPlayer(player),
-            'player-removed', (o, player) => this._removePlayer(player),
-            this);
-        this._mediaSource.players.forEach(player => {
-            this._addPlayer(player);
-        });
-
-        this._settings = new Gio.Settings({
-            schema_id: 'org.gnome.desktop.notifications',
-        });
-
-        this._sources = new Map();
-        Main.messageTray.getSources().forEach(source => {
-            this._sourceAdded(Main.messageTray, source, true);
-        });
-        this._updateVisibility();
-
-        Main.messageTray.connectObject('source-added',
-            this._sourceAdded.bind(this), this);
-
-        this.connect('destroy', this._onDestroy.bind(this));
-    }
-
-    _onDestroy() {
-        const items = this._sources.entries();
-        for (const [source, obj] of items)
-            this._removeSource(source, obj);
-
-        for (const player of this._players.keys())
-            this._removePlayer(player);
-    }
-
-    _updateVisibility() {
-        this._notificationBox.visible =
-            this._notificationBox.get_children().some(a => a.visible);
-
-        this.visible = this._notificationBox.visible;
-    }
-
-    _makeNotificationSource(source, box) {
-        const iconActor = new St.Icon({
-            style_class: 'unlock-dialog-notification-icon',
-            fallback_icon_name: 'application-x-executable',
-        });
-        source.bind_property('icon', iconActor, 'gicon', GObject.BindingFlags.SYNC_CREATE);
-        box.add_child(iconActor);
-
-        const textBox = new St.BoxLayout({
-            x_expand: true,
-            y_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        box.add_child(textBox);
-
-        const title = new St.Label({
-            style_class: 'unlock-dialog-notification-label',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.START,
-        });
-        source.bind_property('title',
-            title, 'text',
-            GObject.BindingFlags.SYNC_CREATE);
-        textBox.add_child(title);
-
-        const count = source.unseenCount;
-        const countLabel = new St.Label({
-            text: `${count}`,
-            visible: count > 1,
-            style_class: 'unlock-dialog-notification-count-text',
-        });
-        textBox.add_child(countLabel);
-
-        box.visible = count !== 0;
-        return [title, countLabel];
-    }
-
-    _makeNotificationDetailedSource(source, box) {
-        const iconActor = new St.Icon({
-            style_class: 'unlock-dialog-notification-icon',
-            fallback_icon_name: 'application-x-executable',
-        });
-        source.bind_property('icon', iconActor, 'gicon', GObject.BindingFlags.SYNC_CREATE);
-        box.add_child(iconActor);
-
-        const textBox = new St.BoxLayout({
-            orientation: Clutter.Orientation.VERTICAL,
-        });
-        box.add_child(textBox);
-
-        const title = new St.Label({
-            style_class: 'unlock-dialog-notification-label',
-        });
-        source.bind_property_full('title',
-            title, 'text',
-            GObject.BindingFlags.SYNC_CREATE,
-            (bind, sourceVal) => [true, sourceVal?.replace(/\n/g, ' ') ?? ''],
-            null);
-        textBox.add_child(title);
-
-        let visible = false;
-        for (let i = 0; i < source.notifications.length; i++) {
-            const n = source.notifications[i];
-
-            if (n.acknowledged)
-                continue;
-
-            let body = '';
-            if (n.body) {
-                const bodyText = n.body.replace(/\n/g, ' ');
-                body = fixMarkup(bodyText, n.useBodyMarkup);
-            }
-
-            const escapedTitle = fixMarkup(n.title, false);
-
-            const label = new St.Label({style_class: 'unlock-dialog-notification-count-text'});
-            label.clutter_text.set_markup(`<b>${escapedTitle}</b> ${body}`);
-            textBox.add_child(label);
-
-            visible = true;
-        }
-
-        box.visible = visible;
-        return [title, null];
-    }
-
-    _shouldShowDetails(source) {
-        return source.policy.detailsInLockScreen ||
-               source.narrowestPrivacyScope === MessageTray.PrivacyScope.SYSTEM;
-    }
-
-    _updateSourceBoxStyle(source, obj, box) {
-        const hasCriticalNotification =
-            source.notifications.some(n => n.urgency === MessageTray.Urgency.CRITICAL);
-
-        if (hasCriticalNotification !== obj.hasCriticalNotification) {
-            obj.hasCriticalNotification = hasCriticalNotification;
-
-            if (hasCriticalNotification)
-                box.add_style_class_name('critical');
-            else
-                box.remove_style_class_name('critical');
-        }
-    }
-
-    _showSource(source, obj, box) {
-        if (obj.detailed)
-            [obj.titleLabel, obj.countLabel] = this._makeNotificationDetailedSource(source, box);
-        else
-            [obj.titleLabel, obj.countLabel] = this._makeNotificationSource(source, box);
-
-        box.visible = obj.visible && (source.unseenCount > 0);
-
-        this._updateSourceBoxStyle(source, obj, box);
-    }
-
-    _wakeUpScreenForSource(source) {
-        if (!this._settings.get_boolean('show-banners'))
-            return;
-        const obj = this._sources.get(source);
-        if (obj?.sourceBox.visible)
-            this.emit('wake-up-screen');
-    }
-
-    _addPlayer(player) {
-        const message = new MediaMessage(player);
-        this._players.set(player, message);
-        this._notificationBox.insert_child_at_index(message, 0);
-        this._updateVisibility();
-    }
-
-    _removePlayer(player) {
-        const message = this._players.get(player);
-        this._players.delete(player);
-        message.destroy();
-        this._updateVisibility();
-    }
-
-    _sourceAdded(tray, source, initial) {
-        const obj = {
-            visible: source.policy.showInLockScreen,
-            detailed: this._shouldShowDetails(source),
-            sourceBox: null,
-            titleLabel: null,
-            countLabel: null,
-            hasCriticalNotification: false,
-        };
-
-        obj.sourceBox = new St.BoxLayout({
-            style_class: 'unlock-dialog-notification-source',
-            x_expand: true,
-        });
-        this._showSource(source, obj, obj.sourceBox);
-        this._notificationBox.insert_child_at_index(obj.sourceBox, this._players.size);
-
-        source.connectObject(
-            'notify::count', () => this._countChanged(source, obj),
-            'notify::title', () => this._titleChanged(source, obj),
-            'destroy', () => {
-                this._removeSource(source, obj);
-                this._updateVisibility();
-            }, this);
-        obj.policyChangedId = source.policy.connect('notify', (policy, pspec) => {
-            if (pspec.name === 'show-in-lock-screen')
-                this._visibleChanged(source, obj);
-            else
-                this._detailedChanged(source, obj);
-        });
-
-        this._sources.set(source, obj);
-
-        if (!initial) {
-            // block scrollbars while animating, if they're not needed now
-            const boxHeight = this._notificationBox.height;
-            if (this._scrollView.height >= boxHeight)
-                this._scrollView.vscrollbar_policy = St.PolicyType.NEVER;
-
-            const widget = obj.sourceBox;
-            const [, natHeight] = widget.get_preferred_height(-1);
-            widget.height = 0;
-            widget.ease({
-                height: natHeight,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                duration: 250,
-                onComplete: () => {
-                    this._scrollView.vscrollbar_policy = St.PolicyType.AUTOMATIC;
-                    widget.set_height(-1);
-                },
-            });
-
-            this._updateVisibility();
-            this._wakeUpScreenForSource(source);
-        }
-    }
-
-    _titleChanged(source, obj) {
-        obj.titleLabel.text = source.title;
-    }
-
-    _countChanged(source, obj) {
-        // A change in the number of notifications may change whether we show
-        // details.
-        const newDetailed = this._shouldShowDetails(source);
-        const oldDetailed = obj.detailed;
-
-        obj.detailed = newDetailed;
-
-        if (obj.detailed || oldDetailed !== newDetailed) {
-            // A new notification was pushed, or a previous notification was destroyed.
-            // Give up, and build the list again.
-
-            obj.sourceBox.destroy_all_children();
-            obj.titleLabel = obj.countLabel = null;
-            this._showSource(source, obj, obj.sourceBox);
-        } else {
-            const count = source.unseenCount;
-            obj.countLabel.text = `${count}`;
-            obj.countLabel.visible = count > 1;
-        }
-
-        obj.sourceBox.visible = obj.visible && (source.unseenCount > 0);
-
-        this._updateVisibility();
-        this._wakeUpScreenForSource(source);
-    }
-
-    _visibleChanged(source, obj) {
-        if (obj.visible === source.policy.showInLockScreen)
-            return;
-
-        obj.visible = source.policy.showInLockScreen;
-        obj.sourceBox.visible = obj.visible && source.unseenCount > 0;
-
-        this._updateVisibility();
-        this._wakeUpScreenForSource(source);
-    }
-
-    _detailedChanged(source, obj) {
-        const newDetailed = this._shouldShowDetails(source);
-        if (obj.detailed === newDetailed)
-            return;
-
-        obj.detailed = newDetailed;
-
-        obj.sourceBox.destroy_all_children();
-        obj.titleLabel = obj.countLabel = null;
-        this._showSource(source, obj, obj.sourceBox);
-    }
-
-    _removeSource(source, obj) {
-        obj.sourceBox.destroy();
-        obj.sourceBox = obj.titleLabel = obj.countLabel = null;
-
-        source.policy.disconnect(obj.policyChangedId);
-
-        this._sources.delete(source);
-    }
-});
 
 const Clock = GObject.registerClass(
 class UnlockDialogClock extends St.BoxLayout {
@@ -373,38 +50,14 @@ class UnlockDialogClock extends St.BoxLayout {
             style_class: 'unlock-dialog-clock-date',
             x_align: Clutter.ActorAlign.CENTER,
         });
-        this._hint = new St.Label({
-            style_class: 'unlock-dialog-clock-hint',
-            x_align: Clutter.ActorAlign.CENTER,
-            opacity: 0,
-        });
 
         this.add_child(this._time);
         this.add_child(this._date);
-        this.add_child(this._hint);
 
         this._wallClock = new GnomeDesktop.WallClock({time_only: true});
         this._wallClock.connect('notify::clock', this._updateClock.bind(this));
 
-        const backend = this.get_context().get_backend();
-        this._seat = backend.get_default_seat();
-        this._seat.connectObject('notify::touch-mode',
-            this._updateHint.bind(this), this);
-
-        this._monitorManager = global.backend.get_monitor_manager();
-        this._monitorManager.connectObject('power-save-mode-changed',
-            () => (this._hint.opacity = 0), this);
-
-        this._idleMonitor = global.backend.get_core_idle_monitor();
-        this._idleWatchId = this._idleMonitor.add_idle_watch(HINT_TIMEOUT * 1000, () => {
-            this._hint.ease({
-                opacity: 255,
-                duration: CROSSFADE_TIME,
-            });
-        });
-
         this._updateClock();
-        this._updateHint();
 
         this.connect('destroy', this._onDestroy.bind(this));
     }
@@ -417,6 +70,38 @@ class UnlockDialogClock extends St.BoxLayout {
            long format */
         const dateFormat = Shell.util_translate_time_string(N_('%A %B %-d'));
         this._date.text = formatDateWithCFormatString(date, dateFormat);
+    }
+
+    _onDestroy() {
+        this._wallClock.run_dispose();
+    }
+});
+
+var UnlockDialogSwipeHint = GObject.registerClass(
+class UnlockDialogSwipeHint extends St.Label {
+    _init() {
+        super._init({
+            style_class: 'unlock-dialog-clock-hint',
+            x_align: Clutter.ActorAlign.CENTER,
+            opacity: 255,
+        });
+
+        const backend = this.get_context().get_backend();
+        this._seat = backend.get_default_seat();
+        this._seat.connectObject('notify::touch-mode',
+            this._updateHint.bind(this), this);
+
+        this._idleMonitor = global.backend.get_core_idle_monitor();
+        this._idleWatchId = this._idleMonitor.add_idle_watch(HINT_TIMEOUT * 1000, () => {
+            this.ease({
+                opacity: 255,
+                duration: CROSSFADE_TIME,
+            });
+        });
+
+        this._updateHint();
+
+        this.connect('destroy', this._onDestroy.bind(this));
     }
 
     selectAuthHint(hint) {
@@ -434,176 +119,20 @@ class UnlockDialogClock extends St.BoxLayout {
         else
             text = _('Click or press a key');
 
-        this._hint.text = text;
+        this.text = text;
     }
 
     _onDestroy() {
-        this._wallClock.run_dispose();
-
         this._idleMonitor.remove_watch(this._idleWatchId);
-    }
-});
-
-class UnlockStack extends Shell.Stack {
-    static {
-        GObject.registerClass(this);
-    }
-
-    constructor(promptBox, clock) {
-        super();
-
-        this._promptBox = promptBox;
-        this._clock = clock;
-        this._progress = 0;
-
-        this.add_child(this._promptBox);
-        this.add_child(this._clock);
-    }
-
-    get progress() {
-        return this._progress;
-    }
-
-    set progress(progress) {
-        if (this._progress === progress)
-            return;
-
-        this._progress = progress;
-        this.queue_relayout();
-    }
-
-    /**
-     * Get the Y offset from the stack's top to the point aligned with the
-     * screen's vertical center.
-     *
-     * @param {number} forWidth
-     * @returns {number}
-     */
-    getYAlignmentOffset(forWidth) {
-        const [, clockHeight] = this._clock.get_preferred_height(forWidth);
-        const prompt = this._promptBox.get_first_child();
-        const promptOffset = prompt?.getYAlignmentOffset(forWidth) ?? 0;
-
-        // Interpolate between the clock's midpoint and the prompt's alignment point.
-        const clockOffset = clockHeight / 2;
-        return clockOffset + (promptOffset - clockOffset) * this._progress;
-    }
-
-    vfunc_get_preferred_height(forWidth) {
-        const [clockMinHeight, clockNatHeight] =
-            this._clock.get_preferred_height(forWidth);
-        const [promptMinHeight, promptNatHeight] =
-            this._promptBox.get_preferred_height(forWidth);
-
-        const minHeight =
-            clockMinHeight + (promptMinHeight - clockMinHeight) * this._progress;
-        const natHeight =
-            clockNatHeight + (promptNatHeight - clockNatHeight) * this._progress;
-
-        return [minHeight, natHeight];
-    }
-}
-
-const UnlockDialogLayout = GObject.registerClass(
-class UnlockDialogLayout extends Clutter.LayoutManager {
-    _init(stack, notifications, authIndicatorButton, bottomButtonGroup) {
-        super._init();
-
-        this._stack = stack;
-        this._notifications = notifications;
-        this._authIndicatorButton = authIndicatorButton;
-        this._bottomButtonGroup = bottomButtonGroup;
-    }
-
-    vfunc_get_preferred_width(container, forHeight) {
-        return this._stack.get_preferred_width(forHeight);
-    }
-
-    vfunc_get_preferred_height(container, forWidth) {
-        return this._stack.get_preferred_height(forWidth);
-    }
-
-    vfunc_allocate(container, box) {
-        const [width, height] = box.get_size();
-
-        const centerY = height / 2.0;
-
-        const [, , stackWidth, stackHeight] =
-            this._stack.get_preferred_size();
-
-        const [, , notificationsWidth, notificationsHeight] =
-            this._notifications.get_preferred_size();
-
-        const columnWidth = Math.max(stackWidth, notificationsWidth);
-
-        const columnX1 = Math.floor((width - columnWidth) / 2.0);
-        const actorBox = new Clutter.ActorBox();
-
-        // Neither authentication content nor notifications affect the top anchor.
-        const stackY = Math.max(0,
-            Math.floor(centerY - this._stack.getYAlignmentOffset(columnWidth)));
-
-        // Notifications
-        const maxNotificationsHeight = Math.min(
-            notificationsHeight,
-            Math.max(0, height - stackY - stackHeight));
-
-        actorBox.x1 = columnX1;
-        actorBox.y1 = height - maxNotificationsHeight;
-        actorBox.x2 = columnX1 + columnWidth;
-        actorBox.y2 = actorBox.y1 + maxNotificationsHeight;
-
-        this._notifications.allocate(actorBox);
-
-        // Authentication Box
-        actorBox.x1 = columnX1;
-        actorBox.y1 = stackY;
-        actorBox.x2 = columnX1 + columnWidth;
-        actorBox.y2 = stackY + stackHeight;
-
-        this._stack.allocate(actorBox);
-
-        // Auth Indicator button (bottom start)
-        if (this._authIndicatorButton.visible) {
-            const [, , natWidth, natHeight] =
-                this._authIndicatorButton.get_preferred_size();
-
-            const textDirection = this._authIndicatorButton.get_text_direction();
-            if (textDirection === Clutter.TextDirection.RTL)
-                actorBox.x1 = box.x2 - natWidth;
-            else
-                actorBox.x1 = box.x1;
-
-            actorBox.y1 = box.y2 - natHeight;
-            actorBox.x2 = actorBox.x1 + natWidth;
-            actorBox.y2 = actorBox.y1 + natHeight;
-
-            this._authIndicatorButton.allocate(actorBox);
-        }
-
-        // bottom button group, (has login options and switch user buttons) (bottom end)
-        if (this._bottomButtonGroup.visible) {
-            const [, , natWidth, natHeight] =
-                this._bottomButtonGroup.get_preferred_size();
-
-            const textDirection = this._bottomButtonGroup.get_text_direction();
-            if (textDirection === Clutter.TextDirection.RTL)
-                actorBox.x1 = box.x1;
-            else
-                actorBox.x1 = box.x2 - natWidth;
-
-            actorBox.y1 = box.y2 - natHeight;
-            actorBox.x2 = actorBox.x1 + natWidth;
-            actorBox.y2 = actorBox.y1 + natHeight;
-
-            this._bottomButtonGroup.allocate(actorBox);
-        }
     }
 });
 
 export const UnlockDialog = GObject.registerClass({
     Signals: {
         'wake-up-screen': {},
+        'show-emergency-calls': {},
+        'clock-shown': {},
+        'activate-when-unlocked': {param_types: [GObject.TYPE_JSOBJECT]},
     },
 }, class UnlockDialog extends St.Widget {
     _init(parentActor) {
@@ -626,20 +155,9 @@ export const UnlockDialog = GObject.registerClass({
         } catch {
         }
 
-        this._adjustment = new St.Adjustment({
-            actor: this,
-            lower: 0,
-            upper: 2,
-            page_size: 1,
-            page_increment: 1,
-        });
-        this._adjustment.connect('notify::value', () => {
-            this._setTransitionProgress(this._adjustment.value);
-        });
-
         this._swipeTracker = new SwipeTracker.SwipeTracker(this,
             Clutter.Orientation.VERTICAL,
-            Shell.ActionMode.UNLOCK_SCREEN,
+            Shell.ActionMode.ALL,
             {
                 name: 'UnlockDialog swipe tracker',
             });
@@ -667,9 +185,12 @@ export const UnlockDialog = GObject.registerClass({
 
         this._activePage = null;
 
-        const clickGesture = new Clutter.ClickGesture();
-        clickGesture.connect('recognize', () => this._showPrompt());
-        this.add_action(clickGesture);
+        this._clickGesture = new Clutter.ClickGesture();
+        this._clickGesture.connect('should-handle-sequence', (_gesture, event) => {
+            return event.type() === Clutter.EventType.BUTTON_PRESS;
+        });
+        this._clickGesture.connect('recognize', () => this._showPrompt());
+        this.add_action(this._clickGesture);
 
         // Background
         this._backgroundGroup = new Clutter.Actor();
@@ -690,30 +211,77 @@ export const UnlockDialog = GObject.registerClass({
         this._user = this._userManager.get_user(this._userName);
 
         // Authentication & Clock stack
-        this._promptBox = new St.BoxLayout({
+        this._stack = new Shell.Stack();
+        this._stack.x_expand = true;
+        this._stack.y_expand = true;
+
+        this._clockNotificationsBox = new St.BoxLayout({
+            style_class: 'clock-notifications-box',
             orientation: Clutter.Orientation.VERTICAL,
         });
-        this._promptBox.set_pivot_point(0.5, 0.5);
-        this._promptBox.hide();
+        this._clockNotificationsBox.set_pivot_point(0.5, 0.5);
 
         this._clock = new Clock();
-        this._clock.set_pivot_point(0.5, 0.5);
+        this._clock.x_expand = true;
 
-        this._stack = new UnlockStack(this._promptBox, this._clock);
+        this._notificationsBox = new Calendar.CalendarMessageList({
+            isOnLockscreen: true,
+        });
+        this._notificationsSettings = new Gio.Settings({
+            schema_id: 'org.gnome.desktop.notifications',
+        });
+        Main.messageTray.connectObject('source-added', (tray, source) => {
+            const policyChangedId = source.policy.connect('notify', () =>
+                this._maybeWakeUpScreenForSource(source));
+
+            source.connectObject(
+                'notification-added', (notificationSource, _notification) =>
+                    this._maybeWakeUpScreenForSource(notificationSource),
+                'destroy', () => source.policy.disconnect(policyChangedId),
+                this);
+        },
+        'activate-when-unlocked', (tray, callback) =>
+            this.emit('activate-when-unlocked', callback),
+        this);
+
+        this._swipeUpHint = new UnlockDialogSwipeHint();
+
+        this._buttonRow = new St.BoxLayout({
+            x_align: Clutter.ActorAlign.CENTER,
+            style_class: 'unlock-dialog-button-row',
+        });
+
+        this._clockNotificationsBox.add_child(this._clock);
+        this._clockNotificationsBox.add_child(this._notificationsBox);
+        this._clockNotificationsBox.add_child(this._swipeUpHint);
+        this._clockNotificationsBox.add_child(this._buttonRow);
+
+        this._stack.add_child(this._clockNotificationsBox);
+
+        this._promptBox = new St.BoxLayout({
+            style_class: 'prompt-box',
+            orientation: Clutter.Orientation.VERTICAL,
+            y_align: Clutter.ActorAlign.END,
+        });
+        this._promptBox.set_pivot_point(0.5, 0.5);
+        this._stack.add_child(this._promptBox);
+
+        this._promptBoxHidden = true;
+        this._promptBoxHeight = 0;
+        this._promptBox.connect('notify::size', () => {
+            this._promptBoxHeight = this._promptBox.allocation.get_height();
+            if (this._promptBoxHidden)
+                this._promptBox.translation_y = this._promptBoxHeight;
+        });
+
+        this._ensureAuthPrompt();
+
         this._showClock();
 
         this.allowCancel = false;
 
         Main.ctrlAltTabManager.addGroup(this, _('Unlock Window'), 'dialog-password-symbolic');
 
-        // Notifications
-        this._notificationsBox = new NotificationsBox();
-        this._notificationsBox.connect('wake-up-screen', () => this.emit('wake-up-screen'));
-
-        this._bottomButtonGroup = new St.BoxLayout({
-            style_class: 'login-dialog-bottom-button-group',
-        });
-        this._bottomButtonGroup.set_pivot_point(0.5, 0.5);
 
         // Switch User button
         this._otherUserButton = new St.Button({
@@ -726,31 +294,6 @@ export const UnlockDialog = GObject.registerClass({
             label: _('Switch User…'),
         });
         this._otherUserButton.connect('clicked', this._otherUserClicked.bind(this));
-        this._bottomButtonGroup.add_child(this._otherUserButton);
-
-        // Login Options button
-        this._authMenuButton = new AuthMenuButton.AuthMenuButton({
-            accessible_name: _('Login Options'),
-            visible: false,
-            y_align: Clutter.ActorAlign.END,
-        });
-        this._authMenuButton.connect('active-item-changed', () => {
-            const authMechanism = this._authMenuButton.getActiveItem();
-            if (!authMechanism)
-                return;
-
-            this._selectAuthMechanism(authMechanism);
-            this._authMenuButton.closeMenu();
-        });
-        this._bottomButtonGroup.add_child(this._authMenuButton);
-
-        // Auth Indicators
-        this._authIndicatorButton = new AuthMenuButton.AuthMenuButtonIndicator({
-            accessible_name: _('Background Authentication Methods'),
-            animateVisibility: true,
-            visible: false,
-        });
-        this._authIndicatorButton.set_pivot_point(0.5, 0.5);
 
         this._screenSaverSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.screensaver'});
 
@@ -777,17 +320,11 @@ export const UnlockDialog = GObject.registerClass({
         this._updateAuthBlocked();
 
         // Main Box
-        const mainBox = new St.Widget();
+        const mainBox = new St.BoxLayout();
         mainBox.add_constraint(new Layout.MonitorConstraint({primary: true}));
         mainBox.add_child(this._stack);
-        mainBox.add_child(this._notificationsBox);
-        mainBox.add_child(this._authIndicatorButton);
-        mainBox.add_child(this._bottomButtonGroup);
-        mainBox.layout_manager = new UnlockDialogLayout(
-            this._stack,
-            this._notificationsBox,
-            this._authIndicatorButton,
-            this._bottomButtonGroup);
+        mainBox.add_child(this._otherUserButton);
+
         this.add_child(mainBox);
 
         this._idleMonitor = global.backend.get_core_idle_monitor();
@@ -796,11 +333,17 @@ export const UnlockDialog = GObject.registerClass({
         this.connect('destroy', this._onDestroy.bind(this));
     }
 
-    _onKeyPress() {
-        if (this._activePage === this._promptBox ||
-            (this._promptBox && this._promptBox.visible))
-            return Clutter.EVENT_PROPAGATE;
+    _maybeWakeUpScreenForSource(source) {
+        if (!this._notificationsSettings.get_boolean('show-banners'))
+            return;
 
+        if (!source.policy.showInLockScreen)
+            return;
+
+        this.emit('wake-up-screen');
+    }
+
+    _onKeyPress() {
         const [, keyval, _, unichar] = this._keyController.get_key();
         if (keyval === Clutter.KEY_Shift_L ||
             keyval === Clutter.KEY_Shift_R ||
@@ -808,10 +351,21 @@ export const UnlockDialog = GObject.registerClass({
             keyval === Clutter.KEY_Caps_Lock)
             return Clutter.EVENT_PROPAGATE;
 
-        this._showPrompt();
+        if (keyval === Clutter.KEY_Escape) {
+            this._authPrompt.clear();
+            this._showClock();
+            return Clutter.EVENT_STOP;
+        }
+
+        if (this._activePage !== this._promptBox)
+            this._showPrompt();
+
+        const focus = global.stage.key_focus;
+        if (focus === this._authPrompt._entry.clutter_text)
+            return Clutter.EVENT_PROPAGATE;
 
         if (GLib.unichar_isgraph(unichar))
-            this._authPrompt.startPreemptiveInput(unichar);
+            this._authPrompt.addCharacter(unichar);
 
         return Clutter.EVENT_PROPAGATE;
     }
@@ -829,7 +383,7 @@ export const UnlockDialog = GObject.registerClass({
 
         this._selectedAuthMechanism = authMechanism;
 
-        this._clock.selectAuthHint(authMechanism?.hint);
+        this._swipeUpHint.selectAuthHint(authMechanism?.hint);
     }
 
     _createBackground(monitorIndex) {
@@ -883,14 +437,114 @@ export const UnlockDialog = GObject.registerClass({
 
     _ensureAuthPrompt() {
         if (!this._authPrompt) {
+            const pinEntryIndicator = new AuthPrompt.PinEntryIndicator(6);
+            pinEntryIndicator.y_align = Clutter.ActorAlign.END;
+            pinEntryIndicator.x_align = Clutter.ActorAlign.CENTER;
+            this._pinEntryIndicator = pinEntryIndicator;
+
+            this._pinUnlockKeyboard = new AuthPrompt.PinUnlockKeyboard();
+            this._pinUnlockKeyboard.y_align = Clutter.ActorAlign.CENTER;
+            this._pinUnlockKeyboard.x_align = Clutter.ActorAlign.CENTER;
+
             this._authPrompt = new AuthPrompt.AuthPrompt(this._gdmClient,
                 AuthPrompt.AuthPromptMode.UNLOCK_ONLY);
-            this._authPrompt.connect('failed', this._fail.bind(this));
             this._authPrompt.connect('cancelled', this._fail.bind(this));
             this._authPrompt.connect('reset', this._onReset.bind(this));
             this._authPrompt.connect('loading', this._onLoading.bind(this));
             this._authPrompt.connect('mechanisms-changed', this._onMechanismsChanged.bind(this));
+            this._authPrompt.connect('failed', () => {
+                wiggle(pinEntryIndicator);
+            });
+
+            this._authPrompt._entry.clutter_text.connect('text-changed', () => {
+                const textLen = this._authPrompt._entry.clutter_text.buffer.get_length();
+                pinEntryIndicator.setActiveDigits(textLen);
+
+                if (textLen === 6 && pinEntryIndicator.visible) {
+                    pinEntryIndicator.setIsLoading(true);
+                    this._authPrompt._entry.clutter_text.activate();
+                }
+            });
+
+            this._pinUnlockKeyboard.connect('char', (k, char) => {
+                this._authPrompt.addCharacter(char);
+            });
+            this._pinUnlockKeyboard.connect('delete-last', () => {
+                this._authPrompt.deleteLastCharacter();
+            });
+            this._pinUnlockKeyboard.connect('delete-all', () => {
+                this._authPrompt.clear();
+            });
+            this._pinUnlockKeyboard.connect('show-full-keyboard', () => {
+                if (pinEntryIndicator.visible) {
+                    this._authPrompt.mayShowEntry = true;
+                    pinEntryIndicator.hide();
+                } else {
+                    this._authPrompt.mayShowEntry = false;
+                    pinEntryIndicator.show();
+                }
+            });
+
+            this._promptBox.add_child(pinEntryIndicator);
             this._promptBox.add_child(this._authPrompt);
+            this._promptBox.add_child(this._pinUnlockKeyboard);
+
+            // Auth mechanism selection (web login, passkey, ...); see the
+            // matching upstream UI in 51's unlockDialog. TODO: placement
+            // needs mobile design attention.
+            this._authMenuButton = new AuthMenuButton.AuthMenuButton({
+                accessible_name: _('Login Options'),
+                visible: false,
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+            this._authMenuButton.connect('active-item-changed', () => {
+                const authMechanism = this._authMenuButton.getActiveItem();
+                if (!authMechanism)
+                    return;
+
+                this._selectAuthMechanism(authMechanism);
+                this._authMenuButton.closeMenu();
+            });
+            this._promptBox.add_child(this._authMenuButton);
+
+            this._authIndicatorButton = new AuthMenuButton.AuthMenuButtonIndicator({
+                accessible_name: _('Background Authentication Methods'),
+                animateVisibility: true,
+                visible: false,
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+            this._promptBox.add_child(this._authIndicatorButton);
+
+            this._emergencyButton = new St.Button({
+                style_class: 'emergency-call-button',
+                label: 'Emergency',
+                x_align: Clutter.ActorAlign.CENTER,
+            });
+            const callsApp = Shell.AppSystem.get_default().lookup_app('org.gnome.Calls.desktop');
+            if (!callsApp)
+                this._emergencyButton.add_style_class_name('unavailable');
+            this._emergencyButton.connect('clicked', () => {
+                if (callsApp) {
+                    callsApp.activate_full(-1, 0);
+                    this.emit('show-emergency-calls');
+                }
+            });
+            this._promptBox.add_child(this._emergencyButton);
+
+            if (Main.layoutManager.size_class === SizeClass.XSMALL) {
+                this._pinUnlockKeyboard.show();
+                this._emergencyButton.show();
+                pinEntryIndicator.show();
+                this._authPrompt.y_align = Clutter.ActorAlign.END;
+                this._authPrompt.y_expand = false;
+                this._authPrompt.user_info_visible = false;
+                this._authPrompt.mayShowEntry = false;
+            } else {
+                this._authPrompt.y_align = Clutter.ActorAlign.CENTER;
+                this._pinUnlockKeyboard.hide();
+                this._emergencyButton.hide();
+                pinEntryIndicator.hide();
+            }
         }
 
         const {verificationStatus} = this._authPrompt;
@@ -916,99 +570,89 @@ export const UnlockDialog = GObject.registerClass({
         if (this._authPrompt) {
             this._authPrompt.destroy();
             this._authPrompt = null;
-            this._authIndicatorButton.clearItems();
+        }
+
+        if (this._authMenuButton) {
+            this._authMenuButton.destroy();
+            this._authMenuButton = null;
+        }
+
+        if (this._authIndicatorButton) {
+            this._authIndicatorButton.destroy();
+            this._authIndicatorButton = null;
+        }
+
+        if (this._pinUnlockKeyboard) {
+            this._pinUnlockKeyboard.destroy();
+            this._pinUnlockKeyboard = null;
+        }
+
+        if (this._pinEntryIndicator) {
+            this._pinEntryIndicator.destroy();
+            this._pinEntryIndicator = null;
+        }
+
+        if (this._emergencyButton) {
+            this._emergencyButton.destroy();
+            this._emergencyButton = null;
         }
     }
 
     _showClock() {
-        if (this._activePage === this._clock)
+        if (this._activePage === this._clockNotificationsBox)
             return;
 
-        this._activePage = this._clock;
+        this._activePage = this._clockNotificationsBox;
+        this.emit('clock-shown');
 
-        this._adjustment.ease(0, {
-            duration: CROSSFADE_TIME,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => this._maybeDestroyAuthPrompt(),
+        this._clickGesture.enabled = true;
+
+        this._promptBox.ease({
+            translation_y: this._promptBoxHeight,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            duration: 250,
+            onStopped: () => {
+                this._promptBoxHidden = this._activePage === this._clockNotificationsBox;
+                if (this._promptBoxHidden)
+                    this._authPrompt.clear();
+            },
         });
     }
 
     _showPrompt() {
-        this._ensureAuthPrompt();
-
         if (this._activePage === this._promptBox)
             return;
 
+
         this._activePage = this._promptBox;
 
-        this._adjustment.ease(1, {
-            duration: CROSSFADE_TIME,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-        });
-    }
+        this._clickGesture.enabled = false;
+        this._promptBoxHidden = false;
 
-    _setTransitionProgress(progress) {
-        this._stack.progress = progress;
-
-        this._promptBox.visible = progress > 0;
-        this._clock.visible = progress < 1;
-
-        this._otherUserButton.set({
-            reactive: progress > 0,
-            can_focus: progress > 0,
-        });
-        this._authIndicatorButton.set({
-            opacity: 255 * progress,
-            scale_x: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * progress,
-            scale_y: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * progress,
-        });
-        this._updateUserSwitchVisibility();
-
-        const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
-        const {reducedMotion} = St.Settings.get();
-        const useMotion = reducedMotion !== St.ReducedMotion.REDUCE;
-
-        const promptMotionParams = useMotion
-            ? {
-                scale_x: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * progress,
-                scale_y: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * progress,
-                translation_y: FADE_OUT_TRANSLATION * (1 - progress) * scaleFactor,
-            } : {};
-
-        this._promptBox.set({
-            opacity: 255 * progress,
-            ...promptMotionParams,
-        });
-
-        const clockMotionParams = useMotion
-            ? {
-                scale_x: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * (1 - progress),
-                scale_y: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * (1 - progress),
-                translation_y: -FADE_OUT_TRANSLATION * progress * scaleFactor,
-            } : {};
-
-        this._clock.set({
-            opacity: 255 * (1 - progress),
-            ...clockMotionParams,
-        });
-
-        const bottomButtonGroupMotionParams = useMotion
-            ? {
-                scale_x: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * progress,
-                scale_y: FADE_OUT_SCALE + (1 - FADE_OUT_SCALE) * progress,
-            } : {};
-
-        this._bottomButtonGroup.set({
-            opacity: 255 * progress,
-            ...bottomButtonGroupMotionParams,
+        this._promptBox.ease({
+            translation_y: 0,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            duration: 250,
+            onStopped: () => {
+                this._promptBoxHidden = this._activePage === this._clockNotificationsBox;
+                if (this._promptBoxHidden)
+                    this._authPrompt.clear();
+            },
         });
     }
 
     _fail() {
+        this._pinEntryIndicator.setIsLoading(false);
+
         this._showClock();
+
+        this._authPrompt.reset();
+        this._authPrompt.updateSensitivity({sensitive: true});
     }
 
     _onReset(authPrompt, resetType) {
+        this._pinEntryIndicator.setIsLoading(false);
+
         let userName;
         if (resetType !== AuthPrompt.ResetType.DONT_PROVIDE_USERNAME) {
             this._authPrompt.setUser(this._user);
@@ -1052,40 +696,51 @@ export const UnlockDialog = GObject.registerClass({
     }
 
     _escape() {
-        if (this._authPrompt && this.allowCancel)
-            this._authPrompt.cancel();
+        this._showClock();
+    }
+
+    // The screen shield cancels the dialog when the session goes idle: go
+    // back to the clock, as Escape does, without cancelling the auth prompt
+    cancel() {
+        this._showClock();
+    }
+
+    cancelUnlock() {
+        this._showClock();
     }
 
     _swipeBegin(tracker, monitor) {
         if (monitor !== Main.layoutManager.primaryIndex)
             return;
 
-        this._adjustment.remove_transition('value');
+        this._promptBox.remove_transition('translation-y');
 
-        this._ensureAuthPrompt();
-
-        const progress = this._adjustment.value;
-        tracker.confirmSwipe(this._stack.height,
+        const progress = 1 - (this._promptBox.translation_y / this._promptBoxHeight);
+        tracker.confirmSwipe(this._promptBoxHeight,
             [0, 1],
             progress,
-            Math.round(progress));
+            progress);
     }
 
     _swipeUpdate(tracker, progress) {
-        this._adjustment.value = progress;
+        this._promptBox.translation_y = (1 - progress) * this._promptBoxHeight;
     }
 
     _swipeEnd(tracker, duration, endProgress, endCb) {
         this._activePage = endProgress
             ? this._promptBox
-            : this._clock;
+            : this._clockNotificationsBox;
 
-        this._adjustment.ease(endProgress, {
+        this._clickGesture.enabled = this._activePage === this._clockNotificationsBox;
+
+        this._promptBox.ease({
+            translation_y: (1 - endProgress) * this._promptBoxHeight,
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             duration,
             onStopped: () => {
-                if (this._activePage === this._clock)
-                    this._maybeDestroyAuthPrompt();
+                this._promptBoxHidden = this._activePage === this._clockNotificationsBox;
+                if (this._promptBoxHidden)
+                    this._authPrompt.clear();
 
                 endCb();
             },
@@ -1114,7 +769,9 @@ export const UnlockDialog = GObject.registerClass({
     }
 
     _updateUserSwitchVisibility() {
-        this._otherUserButton.visible = this._userManager.can_switch() &&
+        this._otherUserButton.visible =
+            Main.layoutManager.size_class !== SizeClass.XSMALL &&
+            this._userManager.can_switch() &&
             this._userManager.has_multiple_users &&
             this._screenSaverSettings.get_boolean('user-switch-enabled') &&
             !this._lockdownSettings.get_boolean('disable-user-switching') &&
@@ -1126,10 +783,6 @@ export const UnlockDialog = GObject.registerClass({
             Main.timeLimitsManager.shouldLockSession);
     }
 
-    cancel() {
-        if (this._authPrompt)
-            this._authPrompt.cancel();
-    }
 
     finish(onComplete) {
         if (!this._authPrompt) {

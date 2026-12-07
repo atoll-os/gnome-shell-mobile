@@ -133,6 +133,181 @@ export const ResetType = {
     REUSE_USERNAME: 2,
 };
 
+export const PinUnlockKeyboard = GObject.registerClass({
+    Signals: {
+        'char': {param_types: [GObject.TYPE_STRING]},
+        'delete-last': {},
+        'delete-all': {},
+        'show-full-keyboard': {},
+    },
+}, class PinUnlockKeyboard extends St.Widget {
+    _init(_gdmClient, _mode) {
+        super._init({
+            style_class: 'pin-unlock-keyboard',
+        });
+
+        this.layout_manager = new Clutter.GridLayout({
+            orientation: Clutter.Orientation.HORIZONTAL,
+            column_homogeneous: true,
+            row_homogeneous: true,
+        });
+
+        this._createGrid();
+    }
+
+    _createGrid() {
+        let number = 1;
+        const buttons = [];
+
+        for (let row = 0; row < 4; row++) {
+            for (let col = 0; col < 3; col++) {
+                let label;
+
+                const button = new St.Button({
+                    style_class: 'pin-button-container',
+                    x_expand: true,
+                    y_expand: true,
+                });
+                buttons.push(button);
+
+                const isSpecialKey = number === 10 || number === 12;
+                const numericKeyval = number === 11 ? 0 : number;
+
+                if (isSpecialKey) {
+                    label = new St.Icon({
+                        x_align: Clutter.ActorAlign.CENTER,
+                        y_align: Clutter.ActorAlign.CENTER,
+                        icon_name: number === 10 ? 'input-keyboard-symbolic' : 'edit-clear-symbolic',
+                        style_class: 'pin-button icon',
+                    });
+
+                    if (number === 10) {
+                        button.connect('clicked',
+                            () => this.emit('show-full-keyboard'));
+                    } else {
+                        button.connect('clicked',
+                            () => this.emit('delete-last'));
+
+                        const longPressGesture = new Clutter.LongPressGesture();
+                        longPressGesture.connect('recognize',
+                            () => this.emit('delete-all'));
+
+                        button.add_action(longPressGesture);
+                    }
+                } else {
+                    label = new St.Label({
+                        x_align: Clutter.ActorAlign.CENTER,
+                        y_align: Clutter.ActorAlign.CENTER,
+                        text: `${numericKeyval}`,
+                        style_class: 'pin-button number',
+                    });
+
+                    label.clutter_text.x_align = Clutter.ActorAlign.CENTER;
+                    label.clutter_text.y_align = Clutter.ActorAlign.CENTER;
+
+                    button.connect('clicked',
+                        () => this.emit('char', `${numericKeyval}`));
+                }
+
+                button.child = label;
+
+                this.layout_manager.attach(button, col, row, 1, 1);
+
+                number++;
+            }
+        }
+
+        buttons.forEach(button => {
+            buttons.forEach(other => {
+                if (other === button)
+                    return;
+
+                button.get_click_gesture().can_not_cancel(other.get_click_gesture());
+                button.get_click_gesture().recognize_independently_from(other.get_click_gesture());
+            });
+        });
+    }
+});
+
+export const PinEntryIndicator = GObject.registerClass({
+}, class PinEntryIndicator extends St.BoxLayout {
+    _init(nDigits) {
+        super._init({
+            style_class: 'pin-entry-indicator',
+            orientation: Clutter.Orientation.HORIZONTAL,
+        });
+
+        this._totalNDigits = nDigits;
+
+        for (let i = 0; i < nDigits; i++) {
+            const digitWidget = new St.Widget({
+                style_class: 'digit',
+            });
+
+            this.add_child(digitWidget);
+        }
+    }
+
+    setActiveDigits(nDigits) {
+        if (nDigits < this._totalNDigits)
+            this.setIsLoading(false);
+
+        for (let i = 0; i < this._totalNDigits; i++) {
+            const digit = this.get_child_at_index(i);
+
+            if (i < nDigits)
+                digit.add_style_class_name('filled');
+            else
+                digit.remove_style_class_name('filled');
+        }
+    }
+
+    setIsLoading(loading) {
+        if (!loading) {
+            if (this._loadingAnimation) {
+                GLib.source_remove(this._loadingAnimation);
+                delete this._loadingAnimation;
+            }
+
+            return;
+        }
+
+        const playAnimation = () => {
+            let delay = 0;
+            for (let i = 0; i < this._totalNDigits; i++) {
+                const digit = this.get_child_at_index(i);
+
+                digit.ease({
+                    delay,
+                    duration: 170,
+                    translation_y: -7,
+                    onStopped: () => {
+                        digit.ease({
+                            duration: 200,
+                            translation_y: 0,
+                            onStopped: () => {
+                                digit.translation_y = 0;
+                            },
+                        });
+                    },
+                });
+
+                delay += 80;
+            }
+        };
+
+        this._loadingAnimation = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+            playAnimation();
+            this._loadingAnimation = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+                playAnimation();
+                return GLib.SOURCE_CONTINUE;
+            });
+
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+});
+
 export const AuthPrompt = GObject.registerClass({
     Signals: {
         'cancelled': {},
@@ -145,6 +320,10 @@ export const AuthPrompt = GObject.registerClass({
         'loading': {param_types: [GObject.TYPE_BOOLEAN]},
     },
     Properties: {
+        'user-info-visible': GObject.ParamSpec.boolean(
+            'user-info-visible', 'user-info-visible', 'user-info-visible',
+            GObject.ParamFlags.READWRITE,
+            true),
         'verification-status': GObject.ParamSpec.uint(
             'verification-status', 'verification-status', 'verification-status',
             GObject.ParamFlags.READWRITE,
@@ -170,6 +349,8 @@ export const AuthPrompt = GObject.registerClass({
         this._mode = mode;
         this._defaultButtonWellActor = null;
         this._cancelledRetries = 0;
+        this._userInfoVisible = true;
+        this._mayShowEntry = true;
 
         this.connect('notify::prompt-step', () => this._updateCancelButton());
 
@@ -196,6 +377,7 @@ export const AuthPrompt = GObject.registerClass({
         this.connect('destroy', this._onDestroy.bind(this));
 
         this._userWell = new St.Bin({
+            visible: this._userInfoVisible,
             x_expand: true,
         });
         this.add_child(this._userWell);
@@ -216,6 +398,7 @@ export const AuthPrompt = GObject.registerClass({
         this._capsLockWarningLabel = new ShellEntry.CapsLockWarning({
             x_expand: true,
             x_align: Clutter.ActorAlign.CENTER,
+            visible: false,
         });
         this._inputWell.add_child(this._capsLockWarningLabel);
 
@@ -227,10 +410,12 @@ export const AuthPrompt = GObject.registerClass({
             opacity: 0,
             styleClass: 'login-dialog-message',
             x_expand: true,
+            y_align: Clutter.ActorAlign.START,
             x_align: Clutter.ActorAlign.CENTER,
+            visible: false,
         });
         this._message.clutter_text.line_wrap = true;
-        this._message.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        this._message.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._inputWell.add_child(this._message);
     }
 
@@ -352,7 +537,8 @@ export const AuthPrompt = GObject.registerClass({
 
         this._entry = this._passwordEntry;
         this._entryArea.add_child(this._entry);
-        this._entry.grab_key_focus();
+        if (this._entry.visible)
+            this._entry.grab_key_focus();
         this._inactiveEntry = this._textEntry;
 
         this._timedLoginIndicator = new St.Bin({
@@ -505,6 +691,7 @@ export const AuthPrompt = GObject.registerClass({
             this._entry.clutterText.set({text, cursorPosition, selectionBound});
         }
 
+        this._entry.visible = false;
         this._capsLockWarningLabel.visible = secret;
     }
 
@@ -578,7 +765,11 @@ export const AuthPrompt = GObject.registerClass({
     }
 
     _onShowMessage({message, type, shouldWiggle, showMessageResolver}) {
-        this.setMessage(message, type);
+        // urgh.. even though this text comes from gdm, it seems there's no way to
+        // detect that it's *this* message particularly other than checking the string
+        // let's at least make the experience nice for english.
+        if (message !== 'Sorry, password authentication didn’t work. Please try again.')
+            this.setMessage(message, type);
         this.emit('prompted');
 
         // If we're showing a message and no auth widget is currently visible,
@@ -673,9 +864,17 @@ export const AuthPrompt = GObject.registerClass({
 
         if (!canRetry)
             this.verificationStatus = AuthPromptStatus.VERIFICATION_FAILED;
+        else
+            this.verificationStatus = AuthPromptStatus.VERIFYING;
 
-        if (wasQueryingService)
+        this.updateSensitivity({sensitive: canRetry});
+        this.setActorInDefaultButtonWell(null);
+
+        if (wasQueryingService) {
+            this.clear();
+            this.emit('failed');
             wiggle(this._entryArea);
+        }
     }
 
     _onVerificationComplete() {
@@ -766,6 +965,9 @@ export const AuthPrompt = GObject.registerClass({
     }
 
     clear(params) {
+        if (this.verificationStatus === AuthPromptStatus.VERIFICATION_IN_PROGRESS)
+            return;
+
         const {reuseEntryText} = Params.parse(params, {
             reuseEntryText: false,
         });
@@ -800,7 +1002,15 @@ export const AuthPrompt = GObject.registerClass({
         this._authButton.hide();
         this._closeWebLoginDialog();
 
-        this._fadeInElement(this._entryArea);
+        this._entryShouldShow = true;
+        if (this._mayShowEntry) {
+            // updateEntry() hid the entry; the login dialog never flips
+            // mayShowEntry, so show it again here or the field stays
+            // invisible while still taking the typed password
+            this._entry.show();
+            this._fadeInElement(this._entryArea);
+            this._entry.grab_key_focus();
+        }
         this.updateSensitivity({sensitive: true});
     }
 
@@ -855,7 +1065,11 @@ export const AuthPrompt = GObject.registerClass({
             this._authList.addItem(key, content);
         }
 
+        this._entryShouldShow = false;
         this._entryArea.hide();
+        this.grab_key_focus();
+        if (this._message.text === '')
+            this._message.hide();
         this._fadeInElement(this._authList);
         this.updateSensitivity({sensitive: true});
     }
@@ -881,6 +1095,7 @@ export const AuthPrompt = GObject.registerClass({
             opacity: 0,
             duration: MESSAGE_FADE_OUT_ANIMATION_TIME,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onStopped: () => this._message.hide(),
         });
     }
 
@@ -895,13 +1110,55 @@ export const AuthPrompt = GObject.registerClass({
         else
             this._message.remove_style_class_name('login-dialog-message-hint');
 
+        this._message.remove_all_transitions();
+
         if (message) {
-            this._message.remove_all_transitions();
+            this._message.show();
             this._message.text = message;
-            this._message.opacity = 255;
             this.get_accessible().emit('notification', message, Atk.Live.ASSERTIVE);
-        } else {
+
+            // There is nothing to animate while the message is not shown, and
+            // it can't be measured before it is in the stage
+            if (!this._message.mapped) {
+                this._message.height = -1;
+                this._message.opacity = 255;
+                return;
+            }
+
+            const {naturalHeightSet} = this._message;
+            this._message.natural_height_set = false;
+            const [, height] = this._message.get_preferred_height(-1);
+            this._message.natural_height_set = naturalHeightSet;
+
+            this._message.ease({
+                duration: 250,
+                height,
+                onComplete: () => {
+                    this._message.height = -1;
+                    this._message.ease({
+                        duration: 250,
+                        opacity: 255,
+                    });
+                },
+            });
+        } else if (!this._message.mapped) {
             this._message.opacity = 0;
+            this._message.height = 0;
+            this._message.hide();
+        } else {
+            this._message.ease({
+                duration: 250,
+                opacity: 0,
+                onComplete: () => {
+                    this._message.ease({
+                        duration: 250,
+                        height: 0,
+                        onComplete: () => {
+                            this._message.hide();
+                        },
+                    });
+                },
+            });
         }
     }
 
@@ -921,7 +1178,8 @@ export const AuthPrompt = GObject.registerClass({
         authWidget.reactive = sensitive;
 
         if (sensitive) {
-            authWidget.grab_key_focus();
+            if (this._entry.visible)
+                authWidget.grab_key_focus();
         } else {
             this.grab_key_focus();
 
@@ -1053,6 +1311,23 @@ export const AuthPrompt = GObject.registerClass({
             this._entry.grab_key_focus();
     }
 
+    addCharacter(unichar) {
+        if (!this._entry.reactive)
+            return;
+
+        if (this._entry.visible)
+            this._entry.grab_key_focus();
+        this._entry.clutter_text.insert_unichar(unichar);
+    }
+
+    deleteLastCharacter() {
+        if (!this._entry.reactive)
+            return;
+
+        const len = this._entry.clutter_text.buffer.get_length();
+        this._entry.clutter_text.delete_text(len - 1, len);
+    }
+
     begin(params) {
         params = Params.parse(params, {
             userName: null,
@@ -1114,5 +1389,38 @@ export const AuthPrompt = GObject.registerClass({
         }
 
         this.reset();
+    }
+
+    set user_info_visible(visible) {
+        if (this._userInfoVisible === visible)
+            return;
+
+        this._userInfoVisible = visible;
+        this._userWell.visible = this._userInfoVisible;
+
+        this.notify('user-info-visible');
+    }
+
+    set mayShowEntry(mayShow) {
+        this._mayShowEntry = mayShow;
+
+        if (mayShow && this._entryShouldShow) {
+            this._spinner.show();
+            this._entry.show();
+            // setQuestion() leaves the entry area hidden while the entry may
+            // not be shown, as on the phone's PIN keypad
+            this._fadeInElement(this._entryArea);
+            if (!this._hasCancelButton)
+                this.cancelButton.show();
+            this._entry.grab_key_focus();
+        }
+
+        if (!mayShow) {
+            this._entry.hide();
+            this._spinner.hide();
+            if (!this._hasCancelButton)
+                this.cancelButton.hide();
+            this.grab_key_focus();
+        }
     }
 });

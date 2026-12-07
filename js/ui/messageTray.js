@@ -704,6 +704,7 @@ export class MessageTray extends St.Widget {
         'queue-changed': {},
         'source-added': {param_types: [Source.$gtype]},
         'source-removed': {param_types: [Source.$gtype]},
+        'activate-when-unlocked': {param_types: [GObject.TYPE_JSOBJECT]},
     };
 
     static {
@@ -815,6 +816,16 @@ export class MessageTray extends St.Widget {
             Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
             this._expandActiveNotification.bind(this));
 
+        this._lastDeviceIsTouchscreen = false;
+        global.backend.connect('last-device-changed', (backend, device) => {
+            if (device.device_type === Clutter.InputDeviceType.TOUCHSCREEN_DEVICE)
+                this._lastDeviceIsTouchscreen = true;
+            else if (device.device_type === Clutter.InputDeviceType.POINTER_DEVICE ||
+                     device.device_type === Clutter.InputDeviceType.TOUCHPAD_DEVICE ||
+                     device.device_type === Clutter.InputDeviceType.TABLET_DEVICE)
+                this._lastDeviceIsTouchscreen = false;
+        });
+
         this._sources = new Set();
 
         this._sessionUpdated();
@@ -858,6 +869,16 @@ export class MessageTray extends St.Widget {
 
     contains(source) {
         return this._sources.has(source);
+    }
+
+    /**
+     * Asks the lock screen to run a callback once the user unlocked, such as
+     * opening a notification tapped on it
+     *
+     * @param {Function} callback - what to run after unlocking
+     */
+    activateWhenUnlocked(callback) {
+        this.emit('activate-when-unlocked', callback);
     }
 
     add(source) {
@@ -1080,7 +1101,7 @@ export class MessageTray extends St.Widget {
         if (changed)
             this.emit('queue-changed');
 
-        const hasNotifications = Main.sessionMode.hasNotifications;
+        const hasNotifications = Main.sessionMode.hasNotifications && !Main.screenShield?.active;
 
         if (this._notificationState === State.HIDDEN) {
             const nextNotification = this._notificationQueue[0] || null;
@@ -1096,7 +1117,8 @@ export class MessageTray extends St.Widget {
                            this._notificationState === State.SHOWN &&
                            this._notificationTimeoutId === 0 &&
                            this._notification.urgency !== Urgency.CRITICAL &&
-                           !this._pointerInNotification) || this._notificationExpired;
+                           !this._pointerInNotification &&
+                           !this._banner.interactedWithTouchGesture) || this._notificationExpired;
             const mustClose = this._notificationRemoved || !hasNotifications || expired;
 
             if (mustClose) {
@@ -1139,6 +1161,8 @@ export class MessageTray extends St.Widget {
         this._banner.can_focus = false;
         this._banner._header.expandButton.visible = false;
         this._banner.add_style_class_name('notification-banner');
+        this._banner.connectObject(
+            'hide-message', () => this._hideNotification(false), this);
 
         this._bannerBin.add_child(this._banner);
 
@@ -1173,7 +1197,8 @@ export class MessageTray extends St.Widget {
         // We auto-expand notifications with CRITICAL urgency, or for which the relevant setting
         // is on in the control center.
         if (this._notification.urgency === Urgency.CRITICAL ||
-            this._notification.source.policy.forceExpanded)
+            this._notification.source.policy.forceExpanded ||
+            this._lastDeviceIsTouchscreen)
             this._expandBanner(true);
 
         // We tween all notifications to full opacity. This ensures that both new notifications and

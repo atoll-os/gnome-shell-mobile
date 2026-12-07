@@ -56,6 +56,8 @@ export class ScreenShield extends Signals.EventEmitter {
         super();
 
         this.actor = Main.layoutManager.screenShieldGroup;
+        this.actor.reactive = true;
+        this.actor.style = 'background-color: #191919;';
 
         this._lockScreenState = MessageTray.State.HIDDEN;
         this._lockScreenGroup = new St.Widget({
@@ -77,7 +79,6 @@ export class ScreenShield extends Signals.EventEmitter {
         });
 
         this.actor.add_child(this._lockScreenGroup);
-        this.actor.add_child(this._lockDialogGroup);
 
         this._presence = new GnomeSession.Presence((proxy, error) => {
             if (error) {
@@ -107,6 +108,14 @@ export class ScreenShield extends Signals.EventEmitter {
         this._loginManager.connect('prepare-for-sleep',
             this._prepareForSleep.bind(this));
 
+        // The unlock prompt is of no use while the display is off; go back to
+        // the clock page whenever the display leaves the ON state.
+        this._monitorManager = global.backend.get_monitor_manager();
+        this._monitorManager.connectObject('power-save-mode-changed', () => {
+            if (this._monitorManager.power_save_mode !== Meta.PowerSaveMode.ON)
+                this.cancelUnlock();
+        }, this);
+
         this._loginSession = null;
         this._getLoginSession();
 
@@ -120,6 +129,7 @@ export class ScreenShield extends Signals.EventEmitter {
         this._isGreeter = false;
         this._isActive = false;
         this._isLocked = false;
+        this._afterUnlock = null;
         this._inUnlockAnimation = false;
         this._inhibited = false;
         this._activationTime = 0;
@@ -144,6 +154,37 @@ export class ScreenShield extends Signals.EventEmitter {
         });
         this._shortLightbox.connect('notify::active', this._onShortLightbox.bind(this));
 
+        // The windows shown on the lock screen sit to the right of the lock
+        // screen dialog, and a swipe moves between the two
+        this._overlayWindowGroup = global.compositor.get_overlay_window_group();
+        this._overlayWindowGroup.get_parent().remove_child(this._overlayWindowGroup);
+        this.actor.add_child(this._overlayWindowGroup);
+        // The shield's BinLayout centers children that don't expand, and the
+        // window group has no size of its own: let it cover the shield, so
+        // its windows stay where they are on the stage
+        this._overlayWindowGroup.set({x_expand: true, y_expand: true});
+        this.actor.add_child(this._lockDialogGroup);
+
+        this._lockDialogGroup.connect('notify::translation-x',
+            () => this._syncOverlayWindowGroupPosition());
+        Main.layoutManager.connect('monitors-changed',
+            () => this._showOverlayWindows(this._showingOverlayWindows, false));
+        this._syncOverlayWindowGroupPosition();
+
+        this._showingOverlayWindows = false;
+
+        this._panGesture = new Clutter.PanGesture({
+            pan_axis: Clutter.PanAxis.X,
+            max_n_points: 1,
+            name: 'lockscreen window pan gesture',
+        });
+        this._panGesture.connect('may-recognize', this._panMayRecognize.bind(this));
+        this._panGesture.connect('recognize', this._panBegin.bind(this));
+        this._panGesture.connect('pan-update', this._panUpdate.bind(this));
+        this._panGesture.connect('end', this._panEnd.bind(this));
+        this._panGesture.connect('cancel', this._panCancel.bind(this));
+        this.actor.add_action(this._panGesture);
+
         this.idleMonitor = global.backend.get_core_idle_monitor();
         this._cursorTracker = global.backend.get_cursor_tracker();
 
@@ -154,6 +195,82 @@ export class ScreenShield extends Signals.EventEmitter {
         this._lockDialogGroup.add_action(this._motionListener);
 
         this._syncInhibitor();
+    }
+
+    _panMayRecognize(gesture) {
+        if (this._showingOverlayWindows) {
+            const beginX = gesture.get_begin_centroid().x;
+            return beginX < Main.layoutManager.primaryMonitor.x + 30;
+        }
+
+        return this._overlayWindows.size > 0;
+    }
+
+    _panBegin(_gesture) {
+        this._panWidth = Main.layoutManager.primaryMonitor.width;
+    }
+
+    _panUpdate(gesture) {
+        const latestDeltaVec = gesture.get_delta();
+
+        this._lockDialogGroup.translation_x += latestDeltaVec.get_x();
+        if (this._lockDialogGroup.translation_x > 0)
+            this._lockDialogGroup.translation_x = 0;
+    }
+
+    _panEnd(gesture) {
+        const velocityX = gesture.get_velocity().get_x();
+
+        if (this._showingOverlayWindows) {
+            const remainingWidth = this._panWidth - (this._panWidth + this._lockDialogGroup.translation_x);
+            const gestureSuccess =
+                velocityX > 0.9 || (remainingWidth < this._panWidth * 0.75 && velocityX >= 0);
+
+            if (gestureSuccess) {
+                this._lockDialogGroup.ease({
+                    translation_x: 0,
+                    duration: Math.clamp(remainingWidth / Math.abs(velocityX), 160, 450),
+                    mode: Clutter.AnimationMode.EASE_OUT_EXPO,
+                    onComplete: () => {
+                        this._showingOverlayWindows = false;
+                    },
+                });
+            } else {
+                this._lockDialogGroup.ease({
+                    translation_x: -this._panWidth,
+                    duration: Math.clamp((this._panWidth - remainingWidth) / Math.abs(velocityX), 100, 250),
+                    mode: Clutter.AnimationMode.EASE_OUT_QUINT,
+                });
+            }
+        } else {
+            const remainingWidth = this._panWidth + this._lockDialogGroup.translation_x;
+            const gestureSuccess =
+                velocityX < -0.9 || (remainingWidth < this._panWidth * 0.75 && velocityX <= 0);
+
+            if (gestureSuccess) {
+                this._lockDialogGroup.ease({
+                    translation_x: -this._panWidth,
+                    duration: Math.clamp(remainingWidth / Math.abs(velocityX), 160, 450),
+                    mode: Clutter.AnimationMode.EASE_OUT_EXPO,
+                    onComplete: () => {
+                        this._showingOverlayWindows = true;
+                    },
+                });
+            } else {
+                this._lockDialogGroup.ease({
+                    translation_x: 0,
+                    duration: Math.clamp((this._panWidth - remainingWidth) / Math.abs(velocityX), 100, 250),
+                    mode: Clutter.AnimationMode.EASE_OUT_QUINT,
+                });
+            }
+        }
+    }
+
+    _panCancel(_gesture) {
+        if (this._showingOverlayWindows)
+            this._lockDialogGroup.translation_x = -this._panWidth;
+        else
+            this._lockDialogGroup.translation_x = 0;
     }
 
     async _getLoginSession() {
@@ -168,6 +285,37 @@ export class ScreenShield extends Signals.EventEmitter {
         this._loginSession.connect('g-properties-changed',
             () => this._syncInhibitor());
         this._syncInhibitor();
+    }
+
+    _syncOverlayWindowGroupPosition() {
+        // Window actors keep their positions on the stage, so the group only
+        // moves along with the lock screen dialog
+        const width = Main.layoutManager.primaryMonitor?.width ?? 0;
+        this._overlayWindowGroup.translation_x =
+            this._lockDialogGroup.translation_x + width;
+    }
+
+    _showOverlayWindows(show, animate = true) {
+        const width = Main.layoutManager.primaryMonitor?.width ?? 0;
+        this._lockDialogGroup.ease({
+            translation_x: show ? -width : 0,
+            duration: animate ? 350 : 0,
+            mode: Clutter.AnimationMode.EASE_OUT_EXPO,
+            onComplete: () => {
+                this._showingOverlayWindows = show;
+            },
+        });
+    }
+
+    _showEmergencyCalls() {
+        // Calls may have mapped its window before the screen got locked
+        for (const actor of global.get_window_actors()) {
+            if (!this._overlayWindows.has(actor.meta_window))
+                this._onWindowMapped(actor);
+        }
+
+        if (this._overlayWindows.size > 0)
+            this._showOverlayWindows(true);
     }
 
     _setActive(active) {
@@ -201,7 +349,10 @@ export class ScreenShield extends Signals.EventEmitter {
         }
 
         global.window_manager.disconnectObject(this);
+        this._restoreOverlayWindows();
+    }
 
+    _restoreOverlayWindows() {
         const overlayWindowGroup = global.compositor.get_overlay_window_group();
         for (const [window, parent] of this._overlayWindows) {
             window.disconnectObject(this);
@@ -232,6 +383,9 @@ export class ScreenShield extends Signals.EventEmitter {
         window.connectObject('unmanaged',
             () => this._onOverlayWindowUnmanaged(window), this);
 
+        // While the screen is off, show the window right away: it is what
+        // waking up the screen reveals
+        this._showOverlayWindows(true, this._becameActiveId === 0);
         Main.activateWindow(window);
         this._wakeUpScreen();
     }
@@ -242,6 +396,9 @@ export class ScreenShield extends Signals.EventEmitter {
 
         // The window took the key focus from the lock screen
         this._dialog?.grab_key_focus();
+
+        if (this._overlayWindows.size === 0)
+            this._showOverlayWindows(false);
     }
 
     _activateDialog() {
@@ -440,8 +597,16 @@ export class ScreenShield extends Signals.EventEmitter {
                 return false;
             }
 
+            this._dialog.connect('show-emergency-calls',
+                this._showEmergencyCalls.bind(this));
+
             this._wakeUpScreenId = this._dialog.connect(
                 'wake-up-screen', this._wakeUpScreen.bind(this));
+
+            // Back on the clock, the user changed their mind
+            this._dialog.connect('clock-shown', () => (this._afterUnlock = null));
+            this._dialog.connect('activate-when-unlocked',
+                (dialog, callback) => this.runAfterUnlock(callback));
         }
 
         this._dialog.allowCancel = allowCancel;
@@ -474,12 +639,12 @@ export class ScreenShield extends Signals.EventEmitter {
                 : {opacity: 255};
 
             if (useMotion)
-                this._lockDialogGroup.translation_y = -global.screen_height;
+                this.actor.translation_y = -global.screen_height;
             else
-                this._lockDialogGroup.opacity = 0;
+                this.actor.opacity = 0;
 
-            this._lockDialogGroup.remove_all_transitions();
-            this._lockDialogGroup.ease({
+            this.actor.remove_all_transitions();
+            this.actor.ease({
                 ...easeParams,
                 duration: Overview.ANIMATION_TIME,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
@@ -488,8 +653,8 @@ export class ScreenShield extends Signals.EventEmitter {
                 },
             });
         } else {
-            this._lockDialogGroup.translation_y = 0;
-            this._lockDialogGroup.opacity = 255;
+            this.actor.translation_y = 0;
+            this.actor.opacity = 255;
             this._lockScreenShown({fadeToBlack, animateFade: false});
         }
 
@@ -499,8 +664,13 @@ export class ScreenShield extends Signals.EventEmitter {
             this._dialog.grab_key_focus();
     }
 
+    cancelUnlock() {
+        this._dialog?.cancelUnlock();
+    }
+
     _lockScreenShown(params) {
         this._hidePointerUntilMotion();
+        this.actor.translation_y = 0;
 
         this._lockScreenState = MessageTray.State.SHOWN;
 
@@ -525,6 +695,7 @@ export class ScreenShield extends Signals.EventEmitter {
         if (!this.active)
             return; // already woken up, or not yet asleep
         this._onUserBecameActive();
+
         this.emit('wake-up-screen');
     }
 
@@ -583,9 +754,13 @@ export class ScreenShield extends Signals.EventEmitter {
         // Slide the lock screen out of view at the same speed regardless
         // of how far it has already moved
         const height = global.screen_height;
-        const delta = height + this._lockDialogGroup.translation_y;
+        const delta = height + this.actor.translation_y;
         const velocity = height / SHIELD_SLIDE_UP_TIME;
         const duration = animate ? delta / velocity : 0;
+
+        // Put the windows back before the lock screen slides away from
+        // over them
+        this._restoreOverlayWindows();
 
         const {reducedMotion} = St.Settings.get();
         const useMotion = reducedMotion !== St.ReducedMotion.REDUCE;
@@ -594,8 +769,8 @@ export class ScreenShield extends Signals.EventEmitter {
             ? {translation_y: -height}
             : {opacity: 0};
 
-        this._lockDialogGroup.remove_all_transitions();
-        this._lockDialogGroup.ease({
+        this.actor.remove_all_transitions();
+        this.actor.ease({
             ...easeParams,
             duration,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
@@ -627,6 +802,9 @@ export class ScreenShield extends Signals.EventEmitter {
 
         this.actor.hide();
 
+        // The next lock starts on the lock screen dialog
+        this._showOverlayWindows(false, false);
+
         if (this._becameActiveId !== 0) {
             this.idleMonitor.remove_watch(this._becameActiveId);
             this._becameActiveId = 0;
@@ -641,6 +819,30 @@ export class ScreenShield extends Signals.EventEmitter {
         this._setActive(false);
         this._setLocked(false);
         global.set_runtime_state(LOCKED_STATE_STR, null);
+
+        const afterUnlock = this._afterUnlock;
+        this._afterUnlock = null;
+        afterUnlock?.();
+    }
+
+    /**
+     * Runs a callback once the user unlocked the screen, such as opening a
+     * notification tapped on the lock screen; asks for the authentication
+     * right away. The request is dropped when the lock screen goes back to
+     * the clock, or replaced by the next one.
+     *
+     * @param {Function} callback - what to run after unlocking
+     */
+    runAfterUnlock(callback) {
+        this._afterUnlock = callback;
+
+        if (!this._isLocked) {
+            this.deactivate(true);
+            return;
+        }
+
+        this._ensureUnlockDialog(true);
+        this._dialog.activate();
     }
 
     activate(animate) {
