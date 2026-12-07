@@ -193,7 +193,11 @@ class UiActor extends St.Widget {
         super(params);
 
         global.stage.connectObject(
-            'notify::size', () => this.queue_relayout(),
+            'notify::size', () => {
+                if (this.width !== global.stage.width ||
+                    this.height !== global.stage.height)
+                    this.queue_relayout();
+            },
             this);
     }
 
