@@ -1,0 +1,21 @@
+# Atoll's patches to GNOME Shell Mobile
+
+`atoll-51` is upstream's [gnome-shell-mobile](https://gitlab.gnome.org/World/MobileShell/gnome-shell-mobile)
+tag `51.2.mobile.8` plus the commits below, rebased onto every upstream tag. Atoll builds it as
+`atoll-mobile-shell` ([atoll/mobile-shell](https://github.com/JumpLink/atoll/tree/main/atoll/mobile-shell)).
+Every commit is written to go upstream; offering one there is done by hand, not by an agent.
+
+| Commit | From | State |
+| --- | --- | --- |
+| blur-effect: Blur at a quarter of the resolution at least | VibeOS `patches/gnome-shell` 0002 | carried |
+| keyboard: Keep a window moved for the OSK above it | VibeOS 0003 | carried |
+| layout: Let an extension keep the stage hidden at startup | VibeOS 0004 | carried |
+| screenShield: Connect the power save handler only where mutter exports the mode | VibeOS 0005 | carried |
+| layout: Never show the stage of a locked startup on a timeout | VibeOS 0006 | carried |
+| brightnessManager: Save the brightness of a monitor without EDID | VibeOS 0007 | carried |
+| workspacesView: Connect monitors-changed before building the views | VibeOS 0008 | carried |
+| screenshot: Clear the offscreen before painting the stage | VibeOS 0009 | carried |
+
+Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
+`FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
+the endless wait the patch fixed no longer exists.
