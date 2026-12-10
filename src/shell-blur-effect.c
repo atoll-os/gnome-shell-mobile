@@ -52,6 +52,7 @@ static const gchar *brightness_glsl =
 
 #define MIN_DOWNSCALE_SIZE 256.f
 #define MAX_RADIUS 12.f
+#define MIN_DOWNSCALE_FACTOR 4.f
 
 typedef enum
 {
@@ -295,6 +296,23 @@ calculate_downscale_factor (float width,
   float scaled_width = width;
   float scaled_height = height;
   float scaled_radius = radius;
+
+  /* A quarter of the resolution at least, once there is a blur at all, as
+   * SurfaceFlinger's Kawase blur has whatever the radius (kInputScale). A blur
+   * that starts small, as the phone's notification shade's does, otherwise
+   * began on full-size framebuffers and reallocated them at every step of
+   * the factor as it grew.
+   */
+  while (radius > 0 && downscale_factor < MIN_DOWNSCALE_FACTOR &&
+         width / (downscale_factor * 2.f) >= MIN_DOWNSCALE_SIZE &&
+         height / (downscale_factor * 2.f) >= MIN_DOWNSCALE_SIZE)
+    {
+      downscale_factor *= 2.f;
+
+      scaled_width = width / downscale_factor;
+      scaled_height = height / downscale_factor;
+      scaled_radius = radius / downscale_factor;
+    }
 
   /* This is the algorithm used by Firefox; keep downscaling until either the
    * blur radius is lower than the threshold, or the downscaled texture is too
