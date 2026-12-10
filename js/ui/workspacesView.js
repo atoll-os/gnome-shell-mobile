@@ -794,9 +794,13 @@ export class WorkspacesDisplay extends St.Widget {
 
         this._gestureActive = false; // touch(pad) gestures
 
-        this._updateWorkspacesViews();
+        // Connected before the views are built: their workspaces' backgrounds
+        // connect to 'monitors-changed' too, and have to run after this
+        // handler, which replaces their views. Before it, a view of a monitor
+        // just gone made its backgrounds again for that monitor.
         Main.layoutManager.connectObject('monitors-changed',
             () => this._updateWorkspacesViews(), this);
+        this._updateWorkspacesViews();
 
         Main.overview.connectObject(
             'windows-restacked', this._onRestacked.bind(this),
