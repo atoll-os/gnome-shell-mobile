@@ -33,25 +33,28 @@ class MonitorId {
         });
     }
 
+    // A monitor without EDID (a phone's or a laptop's built-in panel, say)
+    // has no vendor, product or serial: null, saved as '' (a GVariant string
+    // cannot be null), and '' equals null.
     equals(other) {
-        return this._vendor === other._vendor &&
-               this._product === other._product &&
-               this._serial === other._serial &&
-               this._colorMode === other._colorMode;
+        return (this._vendor ?? '') === (other._vendor ?? '') &&
+               (this._product ?? '') === (other._product ?? '') &&
+               (this._serial ?? '') === (other._serial ?? '') &&
+               (this._colorMode ?? '') === (other._colorMode ?? '');
     }
 
     equalsExact(other) {
         return this.equals(other) &&
-               this._connector === other._connector;
+               (this._connector ?? '') === (other._connector ?? '');
     }
 
     toTuple() {
         return [
-            this._vendor,
-            this._product,
-            this._serial,
-            this._colorMode,
-            this._connector,
+            this._vendor ?? '',
+            this._product ?? '',
+            this._serial ?? '',
+            this._colorMode ?? '',
+            this._connector ?? '',
         ];
     }
 
