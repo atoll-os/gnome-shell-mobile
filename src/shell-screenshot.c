@@ -333,7 +333,9 @@ do_grab_screenshot (ShellScreenshot     *screenshot,
   int image_height;
   float scale;
   cairo_surface_t *image;
-  ClutterPaintFlag paint_flags = CLUTTER_PAINT_FLAG_NONE;
+  /* cleared first: what nothing paints is transparent, not what the
+   * buffer's memory held before */
+  ClutterPaintFlag paint_flags = CLUTTER_PAINT_FLAG_CLEAR;
   g_autoptr (GError) error = NULL;
 
   clutter_stage_get_capture_final_size (stage, &screenshot_rect,
@@ -506,7 +508,8 @@ grab_screenshot_content (ShellScreenshot *screenshot,
 
   content = clutter_stage_paint_to_content (stage, &screenshot_rect, scale,
                                             NULL,
-                                            CLUTTER_PAINT_FLAG_NO_CURSORS,
+                                            CLUTTER_PAINT_FLAG_NO_CURSORS |
+                                            CLUTTER_PAINT_FLAG_CLEAR,
                                             &error);
   if (!content)
     {
