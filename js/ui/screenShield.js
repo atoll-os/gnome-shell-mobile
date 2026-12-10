@@ -109,12 +109,18 @@ export class ScreenShield extends Signals.EventEmitter {
             this._prepareForSleep.bind(this));
 
         // The unlock prompt is of no use while the display is off; go back to
-        // the clock page whenever the display leaves the ON state.
+        // the clock page whenever the display leaves the ON state. That needs
+        // the power save mode, which only a mutter that exports it can give
+        // (MetaMonitorManager:power-save-mode and Meta.PowerSaveMode). Where
+        // mutter keeps the mode private, every change would throw on the
+        // missing enum, so the handler is not connected at all.
         this._monitorManager = global.backend.get_monitor_manager();
-        this._monitorManager.connectObject('power-save-mode-changed', () => {
-            if (this._monitorManager.power_save_mode !== Meta.PowerSaveMode.ON)
-                this.cancelUnlock();
-        }, this);
+        if (Meta.PowerSaveMode) {
+            this._monitorManager.connectObject('power-save-mode-changed', () => {
+                if (this._monitorManager.power_save_mode !== Meta.PowerSaveMode.ON)
+                    this.cancelUnlock();
+            }, this);
+        }
 
         this._loginSession = null;
         this._getLoginSession();
