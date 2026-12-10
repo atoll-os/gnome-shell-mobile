@@ -47,6 +47,7 @@ const _modes = {
         },
         panelStyle: null,
         hasBottomPanel: false,
+        lockedStartup: false,
     },
 
     'gdm': {

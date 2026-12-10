@@ -6,6 +6,7 @@ import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
+import System from 'system';
 import * as Signals from '../misc/signals.js';
 
 import * as Background from './background.js';
@@ -14,6 +15,7 @@ import * as BackgroundMenu from './backgroundMenu.js';
 import * as DND from './dnd.js';
 import * as Main from './main.js';
 import * as Params from '../misc/params.js';
+import {ExtensionState} from '../misc/extensionUtils.js';
 import * as Ripples from './ripples.js';
 
 import {logErrorUnlessCancelled} from '../misc/errorUtils.js';
@@ -24,6 +26,18 @@ export const BACKGROUND_FADE_ANIMATION_TIME = 1000;
 
 // the longest the stage stays hidden for holdStartup()
 const STARTUP_HOLD_TIMEOUT = 15; // s
+// a locked startup (lockedStartup) not released this long after the shell
+// started waiting ends the session
+const LOCKED_STARTUP_TIMEOUT = 120; // s
+// a locked startup that cannot be released (a session extension did not
+// enable) ends the session this long after, so that one that always fails
+// does not start again and again at full speed
+const LOCKED_STARTUP_END_DELAY = 30; // s
+// a shell still running this long after asking gnome-session to end the
+// session exits
+const LOCKED_STARTUP_EXIT_DELAY = 15; // s
+// the exit status then: a failure to systemd (1 counts as a clean exit)
+const LOCKED_STARTUP_EXIT_STATUS = 2;
 // the longest a held startup waits for its first frame to be on the screen
 const FIRST_FRAME_TIMEOUT = 5; // s
 // a painted frame goes to KMS at once and is on the screen by the next vblank
@@ -263,6 +277,9 @@ export const LayoutManager = GObject.registerClass({
         this._firstFrame = null;
         this._startupHolds = 0;
         this._startupHoldsReleased = null;
+        this._lockedStartup = false;
+        this._lockedStartupExtensions = [];
+        this._lockedStartupEnding = false;
 
         // Set up stage hierarchy to group all UI actors under one container.
         this.uiGroup = new UiActor({name: 'uiGroup', reactive: true});
@@ -510,6 +527,9 @@ export const LayoutManager = GObject.registerClass({
 
     // This is called by Main after everything else is constructed
     init() {
+        // the mode the session starts in, before an extension pushes another
+        this._lockedStartup = !!Main.sessionMode.lockedStartup;
+        this._lockedStartupExtensions = [...Main.sessionMode.enabledExtensions];
         Main.sessionMode.connect('updated', this._sessionUpdated.bind(this));
 
         this.keyboardBox.add_constraint(new MonitorConstraint({primary: true}));
@@ -971,6 +991,13 @@ export const LayoutManager = GObject.registerClass({
      * goes with Plymouth: any sooner, and the screen is black until the
      * first frame, which takes seconds on a phone.
      *
+     * A session mode with lockedStartup, one that starts on a lock screen,
+     * never shows a held stage on a timeout: it is shown once the holds are
+     * released, or, if none was taken, once the mode's extensions are all
+     * enabled. Otherwise (a hold not released after LOCKED_STARTUP_TIMEOUT
+     * seconds, an extension of the mode that failed to enable) the stage stays
+     * hidden and the session ends, to start again.
+     *
      * @returns {Function} releases the hold; calling it again does nothing
      */
     holdStartup() {
@@ -991,6 +1018,11 @@ export const LayoutManager = GObject.registerClass({
     }
 
     async _waitForStartupHolds() {
+        if (this._lockedStartup) {
+            await this._waitForLockedStartup();
+            return;
+        }
+
         const {promise, resolve} = Promise.withResolvers();
         let timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
             STARTUP_HOLD_TIMEOUT, () => {
@@ -1014,6 +1046,76 @@ export const LayoutManager = GObject.registerClass({
         if (timeoutId)
             GLib.source_remove(timeoutId);
         this._startupHoldsReleased = null;
+    }
+
+    // Resolves once the stage may be shown in a session mode with
+    // lockedStartup, and never if it may not: then the session ends.
+    async _waitForLockedStartup() {
+        const {promise, resolve} = Promise.withResolvers();
+        let timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
+            LOCKED_STARTUP_TIMEOUT, () => {
+                timeoutId = 0;
+                this._endLockedStartup(
+                    `${this._startupHolds} startup hold(s) not released`);
+                return GLib.SOURCE_REMOVE;
+            });
+
+        try {
+            await Main.extensionManager?.waitForStartup();
+            if (this._startupHolds > 0) {
+                this._startupHoldsReleased = resolve;
+            } else if (this._startupHeld) {
+                resolve();
+            } else {
+                const failed = this._lockedStartupExtensions.filter(uuid =>
+                    Main.extensionManager?.lookup(uuid)?.state !== ExtensionState.ACTIVE);
+                if (failed.length === 0)
+                    resolve();
+                else
+                    this._endLockedStartup(`not enabled: ${failed.join(', ')}`,
+                        LOCKED_STARTUP_END_DELAY);
+            }
+        } catch (e) {
+            logError(e);
+            this._endLockedStartup('the extensions did not start',
+                LOCKED_STARTUP_END_DELAY);
+        }
+
+        await promise;
+        if (timeoutId)
+            GLib.source_remove(timeoutId);
+        this._startupHoldsReleased = null;
+    }
+
+    // The stage stays hidden, and after @delay seconds the session ends:
+    // gnome-session is asked to log out, without asking anything, and the
+    // display manager starts the session again; a shell still running
+    // LOCKED_STARTUP_EXIT_DELAY seconds later exits.
+    _endLockedStartup(reason, delay = 0) {
+        if (this._lockedStartupEnding)
+            return;
+        this._lockedStartupEnding = true;
+        log(`Not showing the stage of a locked startup (${reason}): ` +
+            `the session ends in ${delay} s`);
+        GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, delay, () => {
+            Gio.DBus.session.call('org.gnome.SessionManager',
+                '/org/gnome/SessionManager', 'org.gnome.SessionManager',
+                'Logout', new GLib.Variant('(u)', [2]), null,
+                Gio.DBusCallFlags.NONE, -1, null, (bus, res) => {
+                    try {
+                        bus.call_finish(res);
+                    } catch (e) {
+                        logError(e, 'Ending the session of a locked startup');
+                    }
+                });
+            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
+                LOCKED_STARTUP_EXIT_DELAY, () => {
+                    log('The session of a locked startup did not end: exiting');
+                    System.exit(LOCKED_STARTUP_EXIT_STATUS);
+                    return GLib.SOURCE_REMOVE;
+                });
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // Resolves once the stage's next frame is on the screen, or after
