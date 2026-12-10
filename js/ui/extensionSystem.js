@@ -33,6 +33,7 @@ export class ExtensionManager extends Signals.EventEmitter {
 
         this._enableExtensionMutex = new AsyncMutex();
         this._initializationPromise = null;
+        this._startupPromise = null;
         this._updateNotified = false;
         this._updateInProgress = false;
         this._updatedUUIDS = [];
@@ -74,7 +75,8 @@ export class ExtensionManager extends Signals.EventEmitter {
         });
 
         this._installExtensionUpdates();
-        this._sessionUpdated().then(() => {
+        this._startupPromise = this._sessionUpdated();
+        this._startupPromise.then(() => {
             ExtensionDownloader.checkForUpdates();
         }).catch(logError);
 
@@ -83,6 +85,14 @@ export class ExtensionManager extends Signals.EventEmitter {
 
             return GLib.SOURCE_CONTINUE;
         });
+    }
+
+    /**
+     * Resolves once the extensions enabled at startup are enabled, or failed
+     * to be; never rejects.
+     */
+    async waitForStartup() {
+        await this._startupPromise?.catch(() => {});
     }
 
     get updatesSupported() {
