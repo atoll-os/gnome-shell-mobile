@@ -511,6 +511,8 @@ export class Panel extends St.Widget {
         this._panGesture.connect('end', this._panEnd.bind(this));
         this._panGesture.connect('cancel', this._panCancel.bind(this));
         this.add_action(this._panGesture);
+        // The window drag recognizes on press: without this it cancels the pull-down on every touch
+        this._clickGesture.can_not_cancel(this._panGesture);
 
         Main.layoutManager.panelBox.add_child(this);
         Main.ctrlAltTabManager.addGroup(this,
