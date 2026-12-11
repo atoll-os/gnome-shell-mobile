@@ -16,6 +16,7 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | workspacesView: Connect monitors-changed before building the views | VibeOS 0008 | carried |
 | screenshot: Clear the offscreen before painting the stage | VibeOS 0009 | carried |
 | panel: Don't let the window drag cancel the pull-down | Atoll | carried |
+| unlockDialog: Submit a PIN at its own length | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so

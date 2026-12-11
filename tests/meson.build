@@ -45,6 +45,7 @@ unit_tests = {
   'jsParse': {},
   'markup': {},
   'params': {},
+  'screenLockSecret': {},
   'signalTracker': {},
   'timeLimitsManager': {
     # The time limits tests hard-code UTC to keep the code brief, so must be
