@@ -17,6 +17,7 @@ import {SizeClass} from './layout.js';
 import * as SwipeTracker from './swipeTracker.js';
 import {formatDateWithCFormatString} from '../misc/dateUtils.js';
 import {wiggle} from '../misc/animationUtils.js';
+import * as ScreenLockSecret from '../misc/screenLockSecret.js';
 import * as AuthMenuButton from '../gdm/authMenuButton.js';
 import * as AuthPrompt from '../gdm/authPrompt.js';
 import {AuthPromptStatus} from '../gdm/authPrompt.js';
@@ -437,7 +438,9 @@ export const UnlockDialog = GObject.registerClass({
 
     _ensureAuthPrompt() {
         if (!this._authPrompt) {
-            const pinEntryIndicator = new AuthPrompt.PinEntryIndicator(6);
+            const screenLockSecret = ScreenLockSecret.readScreenLockSecret(this._userName);
+            const pinLength = ScreenLockSecret.pinLengthOf(screenLockSecret);
+            const pinEntryIndicator = new AuthPrompt.PinEntryIndicator(pinLength);
             pinEntryIndicator.y_align = Clutter.ActorAlign.END;
             pinEntryIndicator.x_align = Clutter.ActorAlign.CENTER;
             this._pinEntryIndicator = pinEntryIndicator;
@@ -460,7 +463,7 @@ export const UnlockDialog = GObject.registerClass({
                 const textLen = this._authPrompt._entry.clutter_text.buffer.get_length();
                 pinEntryIndicator.setActiveDigits(textLen);
 
-                if (textLen === 6 && pinEntryIndicator.visible) {
+                if (ScreenLockSecret.shouldSubmitPin(textLen, pinLength, pinEntryIndicator.visible)) {
                     pinEntryIndicator.setIsLoading(true);
                     this._authPrompt._entry.clutter_text.activate();
                 }
@@ -539,6 +542,11 @@ export const UnlockDialog = GObject.registerClass({
                 this._authPrompt.y_expand = false;
                 this._authPrompt.user_info_visible = false;
                 this._authPrompt.mayShowEntry = false;
+
+                if (screenLockSecret.form === 'password') {
+                    this._authPrompt.mayShowEntry = true;
+                    pinEntryIndicator.hide();
+                }
             } else {
                 this._authPrompt.y_align = Clutter.ActorAlign.CENTER;
                 this._pinUnlockKeyboard.hide();
