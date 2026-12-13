@@ -14,8 +14,10 @@ import {wiggle} from '../../misc/animationUtils.js';
 
 const KeyringDialog = GObject.registerClass(
 class KeyringDialog extends ModalDialog.ModalDialog {
-    _init() {
+    _init(isEnabled) {
         super._init({styleClass: 'prompt-dialog'});
+
+        this._isEnabled = isEnabled;
 
         this.prompt = new Shell.KeyringPrompt();
         this.prompt.connect('show-password', this._onShowPassword.bind(this));
@@ -142,7 +144,20 @@ class KeyringDialog extends ModalDialog.ModalDialog {
         return false;
     }
 
+    // A prompt that the prompter let go while it had not asked yet ignored
+    // that cancel (shell_keyring_prompt_cancel() only closes it), so it is
+    // cancelled when it asks, as KeyringDummyDialog would have done
+    _ensureEnabled() {
+        if (this._isEnabled())
+            return true;
+
+        this.prompt.cancel();
+        return false;
+    }
+
     _onShowPassword() {
+        if (!this._ensureEnabled())
+            return;
         this._ensureOpen();
         this._updateSensitivity(true);
         this._passwordEntry.text = '';
@@ -150,6 +165,8 @@ class KeyringDialog extends ModalDialog.ModalDialog {
     }
 
     _onShowConfirm() {
+        if (!this._ensureEnabled())
+            return;
         this._ensureOpen();
         this._updateSensitivity(true);
         this._confirmEntry.text = '';
@@ -204,7 +221,7 @@ class KeyringPrompter extends Gcr.SystemPrompter {
         super._init();
         this.connect('new-prompt', () => {
             const dialog = this._enabled
-                ? new KeyringDialog()
+                ? new KeyringDialog(() => this._enabled)
                 : new KeyringDummyDialog();
             this._currentPrompt = dialog.prompt;
             return this._currentPrompt;
@@ -229,7 +246,7 @@ class KeyringPrompter extends Gcr.SystemPrompter {
         this._enabled = false;
 
         if (this.prompting)
-            this._currentPrompt.cancel();
+            this._currentPrompt?.cancel();
         this._currentPrompt = null;
     }
 });
