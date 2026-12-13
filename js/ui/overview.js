@@ -809,6 +809,26 @@ export class Overview extends Signals.EventEmitter {
             this.show();
     }
 
+    /**
+     * showAfterHeldStartup:
+     *
+     * A held startup (Layout.holdStartup()) has no startup animation, and
+     * that animation is what opens the overview: without this the session
+     * starts on an empty desktop. Ends the startup where the animation would
+     * have, at once, or, when the startup ended on a lock screen, at the
+     * unlock, as an overview that was open when the screen locked comes back.
+     */
+    showAfterHeldStartup() {
+        if (this.isDummy) {
+            this._wasVisible = true;
+            return;
+        }
+
+        this.show(Main.layoutManager.size_class === LayoutManager.SizeClass.XSMALL
+            ? OverviewControls.ControlsState.APP_GRID
+            : OverviewControls.ControlsState.WINDOW_PICKER);
+    }
+
     showApps() {
         this.show(OverviewControls.ControlsState.APP_GRID);
     }

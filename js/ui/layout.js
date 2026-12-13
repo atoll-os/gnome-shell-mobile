@@ -1248,6 +1248,8 @@ export const LayoutManager = GObject.registerClass({
     async _startupAnimationSession() {
         if (this._startupHeld) {
             await this._firstFrame;
+            if (Main.sessionMode.hasOverview || Main.screenShield?.locked)
+                Main.overview.showAfterHeldStartup();
             return;
         }
 
