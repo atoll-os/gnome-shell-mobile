@@ -246,6 +246,8 @@ export const PinEntryIndicator = GObject.registerClass({
 
             this.add_child(digitWidget);
         }
+
+        this.connect('destroy', () => this.setIsLoading(false));
     }
 
     setActiveDigits(nDigits) {
