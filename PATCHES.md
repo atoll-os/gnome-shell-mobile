@@ -19,6 +19,7 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | unlockDialog: Submit a PIN at its own length | Atoll | carried |
 | layout: End a held startup in the overview | Atoll | carried |
 | keyring: Cancel a prompt that asks after the prompter is off | Atoll | carried |
+| authPrompt: Stop the PIN dots' loading animation when they are destroyed | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
