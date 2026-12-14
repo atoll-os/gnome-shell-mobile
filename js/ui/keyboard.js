@@ -12,6 +12,8 @@ import * as Signals from '../misc/signals.js';
 import * as BoxPointer from './boxpointer.js';
 import * as InputSourceManager from './status/keyboard.js';
 import * as IBusManager from '../misc/ibusManager.js';
+import {getXkbInfo} from '../misc/keyboardManager.js';
+import * as SpeechRecognizer from '../misc/speechRecognizer.js';
 import * as Main from './main.js';
 import {SizeClass} from './layout.js';
 import * as PageIndicators from './pageIndicators.js';
@@ -1370,6 +1372,10 @@ export const Keyboard = GObject.registerClass({
             'window-changed', this._onFocusChanged.bind(this),
             'focus-popover-added', this._onFocusPopoverAdded.bind(this),
             'focus-popover-removed', this._onFocusPopoverRemoved.bind(this),
+            'focus-changed', (_tracker, hasFocus) => {
+                if (!hasFocus)
+                    this._stopDictation(true);
+            },
             this);
 
         this._windowMovedId = this._focusTracker.connect('window-maximize-changed', () => {
@@ -1512,6 +1518,7 @@ export const Keyboard = GObject.registerClass({
     }
 
     _onFocusChanged(focusTracker) {
+        this._stopDictation(true);
         this._setFocusWindow(focusTracker.currentWindow);
         this._updateLevelFromHints(true);
     }
@@ -1557,6 +1564,10 @@ export const Keyboard = GObject.registerClass({
 
         this._clearShowIdle();
 
+        this._stopDictation(true);
+        this._speechClient.destroy();
+        this._speechClient = null;
+
         this._keyboardController.setOskCompletion(false);
         this._keyboardController.destroy();
 
@@ -1580,6 +1591,14 @@ export const Keyboard = GObject.registerClass({
         Main.layoutManager.trackChrome(this);
 
         this._keyboardController = new KeyboardController();
+
+        this._dictation = null;
+        this._dictationFocus = null;
+        this._dictationKeys = [];
+        this._dictationTargetId = '';
+        this._speechClient = new SpeechRecognizer.SpeechRecognizerClient();
+        this._speechClient.connectObject(
+            'providers-changed', () => this._onSpeechProvidersChanged(), this);
 
         this._currentPage = null;
 
@@ -1733,6 +1752,9 @@ export const Keyboard = GObject.registerClass({
         if (this._focusInExtendedKeys || extendedKeysWereFocused)
             return;
 
+        if (focus !== this._dictationFocus)
+            this._stopDictation(true);
+
         if (!(focus instanceof Clutter.Text)) {
             this.close();
             return;
@@ -1808,6 +1830,10 @@ export const Keyboard = GObject.registerClass({
             return;
 
         this._emojiVisible = this._shouldShowEmoji();
+        this._dictationTarget = this._findDictationTarget();
+        this._dictationTargetId = this._dictationTarget
+            ? `${this._dictationTarget.busName} ${this._dictationTarget.language}` : '';
+        this._dictationKeys = [];
         this._modifiers.clear();
         this._modifierKeys.clear();
 
@@ -1839,7 +1865,56 @@ export const Keyboard = GObject.registerClass({
         this._layers = layers;
     }
 
+    _findDictationTarget() {
+        if (!this._speechClient)
+            return null;
+
+        if (this._purpose === Clutter.InputContentPurpose.PASSWORD ||
+            this._purpose === Clutter.InputContentPurpose.PIN ||
+            (this._contentHints & Clutter.InputContentHintFlags.SENSITIVE_DATA) !== 0)
+            return null;
+
+        const source = InputSourceManager.getInputSourceManager().currentSource;
+        if (!source)
+            return null;
+
+        const languages = SpeechRecognizer.layoutLanguages(getXkbInfo(), source.xkbId);
+        return this._speechClient.findRecognizer(languages);
+    }
+
+    _onSpeechProvidersChanged() {
+        const target = this._findDictationTarget();
+        const id = target ? `${target.busName} ${target.language}` : '';
+        if (id !== this._dictationTargetId)
+            this._updateKeys();
+    }
+
+    // Puts the dictation key next to the emoji key, taking its width from
+    // the space bar, so that no layout file has to change
+    _withDictationKey(keys) {
+        const emojiIndex = keys.findIndex(k => k.action === 'emoji');
+        const spaceIndex = keys.findIndex(k => k.strings?.[0] === ' ');
+        if (!this._dictationTarget || emojiIndex < 0 || spaceIndex < 0)
+            return keys;
+
+        const width = 1;
+        const space = keys[spaceIndex];
+        if ((space.width ?? 1) <= width)
+            return keys;
+
+        const result = [...keys];
+        result[spaceIndex] = {...space, width: (space.width ?? 1) - width};
+        result.splice(emojiIndex + 1, 0, {
+            action: 'dictation',
+            iconName: 'audio-input-microphone-symbolic',
+            width,
+        });
+        return result;
+    }
+
     _addRowKeys(keys, layout, emojiVisible) {
+        keys = this._withDictationKey(keys);
+
         let accumulatedWidth = 0;
         for (let i = 0; i < keys.length; ++i) {
             const key = keys[i];
@@ -1891,6 +1966,12 @@ export const Keyboard = GObject.registerClass({
                 });
             }
 
+            if (key.action === 'dictation') {
+                button.keyButton.accessible_name = _('Dictate');
+                button.setLatched(!!this._dictation);
+                this._dictationKeys.push(button);
+            }
+
             if (key.action) {
                 button.connect('pressed', () => {
                     if (key.action === 'levelSwitch') {
@@ -1916,6 +1997,8 @@ export const Keyboard = GObject.registerClass({
                         this._popupLanguageMenu(button);
                     } else if (key.action === 'emoji') {
                         this._toggleEmoji();
+                    } else if (key.action === 'dictation') {
+                        this._toggleDictation();
                     } else if (key.action === 'modifier') {
                         this._toggleModifier(key.keyval);
                     } else if (key.action === 'delete') {
@@ -2033,6 +2116,58 @@ export const Keyboard = GObject.registerClass({
         this._languagePopup = new LanguageSelectionPopup(keyActor);
         Main.layoutManager.keyboardBox.add_child(this._languagePopup.actor);
         this._languagePopup.open(BoxPointer.PopupAnimation.FULL);
+    }
+
+    _setDictationActive(active) {
+        for (const key of this._dictationKeys)
+            key.setLatched(active);
+    }
+
+    _setPreedit(text) {
+        if (text === null) {
+            Main.inputMethod.set_preedit_text(null, 0, 0, Clutter.PreeditResetMode.CLEAR);
+            return;
+        }
+
+        const length = [...text].length;
+        Main.inputMethod.set_preedit_text(text, length, length, Clutter.PreeditResetMode.CLEAR);
+    }
+
+    _toggleDictation() {
+        if (this._dictation) {
+            this._stopDictation();
+            return;
+        }
+
+        const target = this._dictationTarget;
+        if (!target)
+            return;
+
+        const session = new SpeechRecognizer.DictationSession({
+            connection: this._speechClient.connection,
+            busName: target.busName,
+            language: target.language,
+            setPreedit: text => this._setPreedit(text),
+            commit: text => this._keyboardController.commit(text),
+        });
+        session.connect('ended', () => {
+            if (this._dictation !== session)
+                return;
+            this._dictation = null;
+            this._dictationFocus = null;
+            this._setDictationActive(false);
+        });
+
+        this._dictation = session;
+        this._dictationFocus = global.stage.key_focus;
+        this._setDictationActive(true);
+        session.start().catch(console.error);
+    }
+
+    // With `discard`, what the provider still has to say is dropped, as it
+    // would land in a field the user is no longer in
+    _stopDictation(discard = false) {
+        this._dictation?.stop(discard);
     }
 
     _setEmojiActive(active) {
@@ -2227,6 +2362,7 @@ export const Keyboard = GObject.registerClass({
         if (this._keyboardRequested)
             return;
 
+        this._stopDictation();
         this._animateHide();
         this._disableAllModifiers();
 
