@@ -47,6 +47,7 @@ unit_tests = {
   'params': {},
   'screenLockSecret': {},
   'signalTracker': {},
+  'speechRecognizer': {},
   'timeLimitsManager': {
     # The time limits tests hard-code UTC to keep the code brief, so must be
     # run in UTC
