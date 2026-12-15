@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 
 import * as Signals from './signals.js';
 
-// The client side of org.atoll.Speech.Recognizer. A provider is a session bus
+// The client side of org.atollos.Speech.Recognizer. A provider is a session bus
 // service whose well-known name ends in "Speech.Recognizer"; one method call,
 // Recognize(), is one recognition. Audio goes to the provider and results come
 // back over file descriptors that the caller passes, so nothing that is said
@@ -14,7 +14,7 @@ Gio._promisify(Gio.DBusConnection.prototype, 'call_with_unix_fd_list');
 Gio._promisify(Gio.DataInputStream.prototype, 'read_line_async');
 
 const RECOGNIZER_SUFFIX = 'Speech.Recognizer';
-const RECOGNIZER_IFACE = 'org.atoll.Speech.Recognizer';
+const RECOGNIZER_IFACE = 'org.atollos.Speech.Recognizer';
 const PROPERTIES_IFACE = 'org.freedesktop.DBus.Properties';
 
 const SIGTERM = 15;

@@ -4,13 +4,13 @@ import * as SpeechRecognizer from 'resource:///org/gnome/shell/misc/speechRecogn
 
 describe('isRecognizerName()', () => {
     it('accepts a well-known name that ends in Speech.Recognizer', () => {
-        expect(SpeechRecognizer.isRecognizerName('org.atoll.Speech.Recognizer')).toBeTrue();
+        expect(SpeechRecognizer.isRecognizerName('org.atollos.Speech.Recognizer')).toBeTrue();
         expect(SpeechRecognizer.isRecognizerName('com.example.Speech.Recognizer')).toBeTrue();
     });
 
     it('rejects other names', () => {
         expect(SpeechRecognizer.isRecognizerName('org.freedesktop.Speech.Provider')).toBeFalse();
-        expect(SpeechRecognizer.isRecognizerName('org.atoll.Speech.Recognizer.Extra')).toBeFalse();
+        expect(SpeechRecognizer.isRecognizerName('org.atollos.Speech.Recognizer.Extra')).toBeFalse();
         expect(SpeechRecognizer.isRecognizerName('NotSpeech.Recognizer')).toBeFalse();
     });
 
@@ -21,8 +21,8 @@ describe('isRecognizerName()', () => {
 
 describe('objectPathForName()', () => {
     it('turns dots into slashes', () => {
-        expect(SpeechRecognizer.objectPathForName('org.atoll.Speech.Recognizer'))
-            .toBe('/org/atoll/Speech/Recognizer');
+        expect(SpeechRecognizer.objectPathForName('org.atollos.Speech.Recognizer'))
+            .toBe('/org/atollos/Speech/Recognizer');
     });
 });
 
