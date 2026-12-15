@@ -141,6 +141,8 @@ export class ScreenShield extends Signals.EventEmitter {
         this._activationTime = 0;
         this._becameActiveId = 0;
         this._lockTimeoutId = 0;
+        this._lockScheduledAt = 0;
+        this._lockDueAt = 0;
 
         // Windows shown on top of the lock screen, and the original parents of
         // their actors
@@ -465,11 +467,53 @@ export class ScreenShield extends Signals.EventEmitter {
     _prepareForSleep(loginManager, aboutToSuspend) {
         if (aboutToSuspend) {
             this._dialog?.cancel();
-            if (this._settings.get_boolean(LOCK_ENABLED_KEY))
+            if (!this._settings.get_boolean(LOCK_ENABLED_KEY) || this._isLocked)
+                return;
+
+            const lockDelay = this._settings.get_uint(LOCK_DELAY_KEY);
+            if (lockDelay === 0) {
                 this.lock(true);
+                return;
+            }
+
+            this._scheduleLock(lockDelay * 1000);
+            if (!this._isActive)
+                this.activate(true);
         } else {
             this._wakeUpScreen();
         }
+    }
+
+    _scheduleLock(timeout) {
+        if (this._lockTimeoutId !== 0)
+            return;
+
+        this._lockScheduledAt = GLib.get_real_time();
+        this._lockDueAt = this._lockScheduledAt + timeout * 1000;
+        this._lockTimeoutId = GLib.timeout_add_once(
+            GLib.PRIORITY_DEFAULT,
+            timeout,
+            () => {
+                this._lockTimeoutId = 0;
+                this.lock(false);
+            });
+        GLib.Source.set_name_by_id(this._lockTimeoutId, '[gnome-shell] this.lock');
+    }
+
+    // The lock timeout runs on the monotonic clock, which stands still while
+    // the system is suspended: after a suspend the wall clock says whether
+    // the delay is over. A clock set back locks too.
+    _lockIfDue() {
+        if (this._lockTimeoutId === 0 || this._isLocked)
+            return;
+
+        const now = GLib.get_real_time();
+        if (now < this._lockDueAt && now >= this._lockScheduledAt)
+            return;
+
+        GLib.source_remove(this._lockTimeoutId);
+        this._lockTimeoutId = 0;
+        this.lock(false);
     }
 
     _onStatusChanged(status) {
@@ -491,17 +535,9 @@ export class ScreenShield extends Signals.EventEmitter {
         const shouldLock = this._settings.get_boolean(LOCK_ENABLED_KEY) && !this._isLocked;
 
         if (shouldLock) {
-            const lockTimeout = Math.max(
+            this._scheduleLock(Math.max(
                 adjustAnimationTime(STANDARD_FADE_TIME),
-                this._settings.get_uint(LOCK_DELAY_KEY) * 1000);
-            this._lockTimeoutId = GLib.timeout_add_once(
-                GLib.PRIORITY_DEFAULT,
-                lockTimeout,
-                () => {
-                    this._lockTimeoutId = 0;
-                    this.lock(false);
-                });
-            GLib.Source.set_name_by_id(this._lockTimeoutId, '[gnome-shell] this.lock');
+                this._settings.get_uint(LOCK_DELAY_KEY) * 1000));
         }
 
         this._activateFade(this._longLightbox, STANDARD_FADE_TIME);
@@ -532,6 +568,8 @@ export class ScreenShield extends Signals.EventEmitter {
 
         this.idleMonitor.remove_watch(this._becameActiveId);
         this._becameActiveId = 0;
+
+        this._lockIfDue();
 
         if (this._isLocked) {
             this._longLightbox.lightOff();
