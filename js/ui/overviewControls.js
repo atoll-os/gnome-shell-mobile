@@ -879,6 +879,13 @@ class ControlsManager extends St.Widget {
     }
 
     overviewGestureBegin(tracker) {
+        // The workspaces' boxes are cached by the layout's allocation. An
+        // overview that was never shown has never been allocated (a startup
+        // held by holdStartup() has no startup animation), so lay the stage
+        // out first: the overview group is visible by now
+        if (!this.layoutManager.getWorkspacesBoxForState(ControlsState.HIDDEN))
+            this.get_allocation_box();
+
         const progress = this._stateAdjustment.value;
         const points = Main.layoutManager.size_class === SizeClass.XSMALL ? [
             ControlsState.HIDDEN,
