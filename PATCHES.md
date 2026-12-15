@@ -15,6 +15,7 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | brightnessManager: Save the brightness of a monitor without EDID | VibeOS 0007 | carried |
 | workspacesView: Connect monitors-changed before building the views | VibeOS 0008 | carried |
 | screenshot: Clear the offscreen before painting the stage | VibeOS 0009 | carried |
+| overviewControls: Lay out the controls before a gesture reads their boxes | VibeOS 0010 | carried |
 | panel: Don't let the window drag cancel the pull-down | Atoll | carried |
 | unlockDialog: Submit a PIN at its own length | Atoll | carried |
 | layout: End a held startup in the overview | Atoll | carried |
