@@ -721,8 +721,10 @@ export const AuthPrompt = GObject.registerClass({
     }
 
     _onAskQuestion({serviceName, question, secret, answerHandler}) {
-        if (this._queryingService)
+        if (this._queryingService) {
             this.clear();
+            this._pendingCallback = null;
+        }
 
         this._queryingService = serviceName;
         this.promptStep++;
@@ -750,8 +752,10 @@ export const AuthPrompt = GObject.registerClass({
     }
 
     _onShowChoiceList({serviceName, promptMessage, choiceList, choiceHandler}) {
-        if (this._queryingService)
+        if (this._queryingService) {
             this.clear();
+            this._pendingCallback = null;
+        }
 
         this._queryingService = serviceName;
         this.promptStep++;
@@ -794,8 +798,10 @@ export const AuthPrompt = GObject.registerClass({
     }
 
     _onShowButton({serviceName, label, callback}) {
-        if (this._queryingService)
+        if (this._queryingService) {
             this.clear();
+            this._pendingCallback = null;
+        }
 
         this._queryingService = serviceName;
         this.promptStep++;
@@ -812,8 +818,10 @@ export const AuthPrompt = GObject.registerClass({
     }
 
     _onWebLogin({serviceName, message, url, code, buttons}) {
-        if (this._queryingService)
+        if (this._queryingService) {
             this.clear();
+            this._pendingCallback = null;
+        }
 
         this._queryingService = serviceName;
         this.promptStep++;
@@ -852,8 +860,10 @@ export const AuthPrompt = GObject.registerClass({
     _onVerificationFailed({serviceName, canRetry}) {
         const wasQueryingService = this._queryingService === serviceName;
 
-        if (wasQueryingService)
+        if (wasQueryingService) {
             this._queryingService = null;
+            this._pendingCallback = null;
+        }
 
         // Only allow instant retrying with password authentication.
         // The rest of authentications will retry through the reset flow.
@@ -989,7 +999,6 @@ export const AuthPrompt = GObject.registerClass({
         this._disconnectAuthListActivate();
         this._authButton.hide();
         this._closeWebLoginDialog();
-        this._pendingCallback = null;
 
         [this._mainBox, this._webLoginDialog].forEach(widget => {
             widget.opacity = 255;
@@ -1246,6 +1255,7 @@ export const AuthPrompt = GObject.registerClass({
         reuseEntryText = reuseEntryText || !!this._preemptiveAnswer || this._preemptiveInput;
 
         this._queryingService = null;
+        this._pendingCallback = null;
         this.clear({reuseEntryText});
         this._message.opacity = 0;
         this.updateEntry(true);

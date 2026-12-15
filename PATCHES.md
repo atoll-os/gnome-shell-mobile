@@ -24,6 +24,7 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | keyboard: Add a dictation key | Atoll | carried |
 | misc: Add a speech recognizer client | Atoll | carried |
 | messageList: Hide what the stacked messages' top covers | Atoll | carried |
+| authPrompt: Keep the open question's request when clearing | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
