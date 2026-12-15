@@ -71,6 +71,9 @@ const _modes = {
         hasNotifications: true,
         isLocked: true,
         unlockDialog: undefined,
+        // Keep the extensions of the mode it locks: those that name
+        // unlock-dialog in their session-modes stay enabled while locked
+        enabledExtensions: undefined,
         components: Config.HAVE_NETWORKMANAGER
             ? ['networkAgent', 'polkitAgent']
             : ['polkitAgent'],

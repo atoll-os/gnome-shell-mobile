@@ -800,9 +800,13 @@ class CalendarMessageList extends St.Widget {
 
         this._messageView = new MessageList.MessageView(messageViewParams);
 
+        // Touch scrolls the list through the pan gesture below, which steps
+        // aside when the list cannot scroll further; the scroll view's own
+        // would take every vertical swipe, the lock screen's swipe up too.
         this._scrollView = new St.ScrollView({
             x_expand: true, y_expand: true,
             child: this._messageView,
+            enable_touch_scrolling: false,
         });
         this._scrollView.set_policy(St.PolicyType.NEVER, St.PolicyType.EXTERNAL);
 
