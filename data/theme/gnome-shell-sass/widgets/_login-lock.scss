@@ -554,12 +554,14 @@ $_gdm_dialog_width: 21em;
     background-color: transparentize(#a3a3a3, 0.7);
     &:hover { background-color: transparentize(#a3a3a3, 0.5); }
 
+    // translucent as the top message, which they show through: an opaque
+    // stack turned a group's top message grey against the other messages
     &:second-in-stack {
-      background-color: if($variant == 'light', $card_bg_color, lighten($card_bg_color, 5%));
+      background-color: transparentize(#a3a3a3, 0.8);
     }
 
     &:lower-in-stack {
-      background-color: if($variant == 'light', darken($card_bg_color, 4%), darken($card_bg_color, 1%));
+      background-color: transparentize(#a3a3a3, 0.88);
     }
   }
 }

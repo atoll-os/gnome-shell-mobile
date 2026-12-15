@@ -1661,7 +1661,10 @@ const MessageGroupExpanderLayout = GObject.registerClass({
             // The first message is always fully shown
             box.y2 = box.y1 + min;
             top.allocate(box);
+            this._setContentOpacity(top, 255);
+            this._clipCovered(top, box, 0);
         }
+        let aboveY2 = top ? box.y2 : box.y1;
 
         stack.forEach(child => {
             const [min, nat_] = child.get_preferred_height(childWidth);
@@ -1681,7 +1684,30 @@ const MessageGroupExpanderLayout = GObject.registerClass({
             box.y1 = box.y2 - min;
 
             child.allocate(box);
+            // Only the stacked messages' edges show while collapsed. Their
+            // content would show through a translucent top message (the lock
+            // screen's), so it fades in as the group expands.
+            this._setContentOpacity(child, Math.round(this._expansion * 255));
+            this._clipCovered(child, box, aboveY2 - box.y1);
+            aboveY2 = box.y2;
         });
+    }
+
+    // Clips off the part of a stacked message that the message above it
+    // covers: through the lock screen's translucent messages it showed as a
+    // second card inside the one above.
+    _clipCovered(item, box, covered) {
+        const height = box.y2 - box.y1;
+        if (covered > 0)
+            item.set_clip(0, covered, box.x2 - box.x1, Math.max(0, height - covered));
+        else if (item.has_clip)
+            item.remove_clip();
+    }
+
+    _setContentOpacity(item, opacity) {
+        const content = item.child?.child;
+        if (content && content.opacity !== opacity)
+            content.opacity = opacity;
     }
 });
 
