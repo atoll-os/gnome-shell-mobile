@@ -136,6 +136,9 @@ shell_tests = [
     },
   },
   {
+    'name': 'windowOpensFromOverview',
+  },
+  {
     'name': 'lockTwice',
   },
   {

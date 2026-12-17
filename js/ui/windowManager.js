@@ -852,6 +852,13 @@ const WorkspaceTracker = GObject.registerClass({
 
             this._maximizeInSingleWindowWorkspace(window);
 
+            // A window nobody launched from the overview (a call, an app
+            // started from the quick settings) maps behind it: leave it, as
+            // activating a window does, so the window is not left a
+            // thumbnail in the overview.
+            if (windowData.shouldHaveOwnWorkspace && !Main.layoutManager.starting_up)
+                Main.overview.hide();
+
             // The app opening overlay waits for the window that opened the
             // workspace, not for its dialogs
             if (windowData.shouldHaveOwnWorkspace) {
