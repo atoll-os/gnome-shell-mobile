@@ -1456,11 +1456,17 @@ class Workspace extends St.Widget {
         clone.set_pivot_point(0.5, 0.5);
         clone.scale_x = 0;
         clone.scale_y = 0;
+        // The grow-in stops early when the overview is left before it ran
+        // (or is not shown at all); the card must still end at full size,
+        // or it stays scale 0 and the overview shows an empty frame
         clone.ease({
             scale_x: 1,
             scale_y: 1,
             duration: 250,
-            onStopped: () => clone.set_pivot_point(0, 0),
+            onStopped: () => {
+                clone.set_pivot_point(0, 0);
+                clone.set_scale(1, 1);
+            },
         });
 
         if (this._layoutFrozenId > 0) {
