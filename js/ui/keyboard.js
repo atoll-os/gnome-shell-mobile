@@ -2516,14 +2516,19 @@ export const Keyboard = GObject.registerClass({
                 delete window.__keyboardUnfit;
             };
 
-            window.unmaximize();
+            // Only the vertical maximize goes: the window stays maximized
+            // horizontally and so tiled at both sides, and its client draws no
+            // rounded corners and no shadow over the keys
+            window.set_unmaximize_flags(Meta.MaximizeFlags.VERTICAL);
             fit();
 
             window.__keyboardMoved = true;
         } else if (!show && window.__keyboardMoved) {
             window.__keyboardUnfit();
 
-            window.maximize();
+            // Back to the flags it had: maximize() would also maximize a window
+            // horizontally that was not
+            window.set_maximize_flags(Meta.MaximizeFlags.VERTICAL);
             delete window.__keyboardMoved;
         }
 
