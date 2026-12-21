@@ -30,6 +30,7 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | sessionMode: Keep the extensions of the locked mode | Atoll | carried |
 | windowManager: Leave the overview for a new window | Atoll | carried |
 | unlockDialog: Give the password entry a layout of its own | Atoll | carried |
+| keyboard: Keep a window over the keyboard tiled | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
