@@ -4104,3 +4104,7 @@ msgstr "Systemklänge"
 
 #~ msgid "Feels like %s."
 #~ msgstr "Gefühlt wie %s."
+
+#: js/ui/unlockDialog.js
+msgid "Use PIN"
+msgstr "PIN verwenden"

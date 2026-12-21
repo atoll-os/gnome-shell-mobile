@@ -358,10 +358,13 @@ export const UnlockDialog = GObject.registerClass({
             return Clutter.EVENT_STOP;
         }
 
+        // Read before the prompt takes the focus: the entry gets this key only
+        // if it had the focus when the key was pressed
+        const focus = global.stage.key_focus;
+
         if (this._activePage !== this._promptBox)
             this._showPrompt();
 
-        const focus = global.stage.key_focus;
         if (focus === this._authPrompt._entry.clutter_text)
             return Clutter.EVENT_PROPAGATE;
 
@@ -463,7 +466,7 @@ export const UnlockDialog = GObject.registerClass({
                 const textLen = this._authPrompt._entry.clutter_text.buffer.get_length();
                 pinEntryIndicator.setActiveDigits(textLen);
 
-                if (ScreenLockSecret.shouldSubmitPin(textLen, pinLength, pinEntryIndicator.visible)) {
+                if (ScreenLockSecret.shouldSubmitPin(textLen, pinLength, this._keypadShown)) {
                     pinEntryIndicator.setIsLoading(true);
                     this._authPrompt._entry.clutter_text.activate();
                 }
@@ -478,19 +481,11 @@ export const UnlockDialog = GObject.registerClass({
             this._pinUnlockKeyboard.connect('delete-all', () => {
                 this._authPrompt.clear();
             });
-            this._pinUnlockKeyboard.connect('show-full-keyboard', () => {
-                if (pinEntryIndicator.visible) {
-                    this._authPrompt.mayShowEntry = true;
-                    pinEntryIndicator.hide();
-                } else {
-                    this._authPrompt.mayShowEntry = false;
-                    pinEntryIndicator.show();
-                }
-            });
+            this._pinUnlockKeyboard.connect('show-full-keyboard',
+                () => this._showKeypad(false));
 
             this._promptBox.add_child(pinEntryIndicator);
             this._promptBox.add_child(this._authPrompt);
-            this._promptBox.add_child(this._pinUnlockKeyboard);
 
             // Auth mechanism selection (web login, passkey, ...); see the
             // matching upstream UI in 51's unlockDialog. TODO: placement
@@ -518,40 +513,22 @@ export const UnlockDialog = GObject.registerClass({
             });
             this._promptBox.add_child(this._authIndicatorButton);
 
-            this._emergencyButton = new St.Button({
-                style_class: 'emergency-call-button',
-                label: 'Emergency',
-                x_align: Clutter.ActorAlign.CENTER,
-            });
-            const callsApp = Shell.AppSystem.get_default().lookup_app('org.gnome.Calls.desktop');
-            if (!callsApp)
-                this._emergencyButton.add_style_class_name('unavailable');
-            this._emergencyButton.connect('clicked', () => {
-                if (callsApp) {
-                    callsApp.activate_full(-1, 0);
-                    this.emit('show-emergency-calls');
-                }
-            });
-            this._promptBox.add_child(this._emergencyButton);
+            this._promptBox.add_child(this._createInputArea());
+
+            // A password of letters can't be typed on the keypad, and the
+            // keypad would submit it at the PIN's length
+            this._keypadByDefault = screenLockSecret.form !== 'password';
 
             if (Main.layoutManager.size_class === SizeClass.XSMALL) {
-                this._pinUnlockKeyboard.show();
-                this._emergencyButton.show();
-                pinEntryIndicator.show();
                 this._authPrompt.y_align = Clutter.ActorAlign.END;
                 this._authPrompt.y_expand = false;
                 this._authPrompt.user_info_visible = false;
-                this._authPrompt.mayShowEntry = false;
-
-                if (screenLockSecret.form === 'password') {
-                    this._authPrompt.mayShowEntry = true;
-                    pinEntryIndicator.hide();
-                }
+                this._showKeypad(this._keypadByDefault);
             } else {
                 this._authPrompt.y_align = Clutter.ActorAlign.CENTER;
-                this._pinUnlockKeyboard.hide();
-                this._emergencyButton.hide();
+                this._inputArea.hide();
                 pinEntryIndicator.hide();
+                this._keypadShown = false;
             }
         }
 
@@ -566,6 +543,94 @@ export const UnlockDialog = GObject.registerClass({
         }
 
         this._updateAuthBlocked();
+    }
+
+    // Below the prompt: the PIN keypad and, in its place when a password is
+    // typed, the buttons the on-screen keyboard leaves free. The two share the
+    // space, so the sheet is as high either way
+    _createInputArea() {
+        const keypadBox = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+        });
+        keypadBox.add_child(this._pinUnlockKeyboard);
+        this._emergencyButton = this._createEmergencyButton();
+        keypadBox.add_child(this._emergencyButton);
+
+        this._passwordActions = new St.BoxLayout({
+            style_class: 'password-actions',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.START,
+            y_expand: true,
+        });
+        this._useKeypadButton = new St.Button({
+            style_class: 'use-keypad-button',
+            label: _('Use PIN'),
+        });
+        this._useKeypadButton.connect('clicked',
+            () => this._showKeypad(true));
+        this._passwordActions.add_child(this._useKeypadButton);
+        this._passwordEmergencyButton = this._createEmergencyButton();
+        this._passwordActions.add_child(this._passwordEmergencyButton);
+
+        this._inputArea = new St.Widget({layout_manager: new Clutter.BinLayout()});
+        this._inputArea.add_child(keypadBox);
+        this._inputArea.add_child(this._passwordActions);
+        return this._inputArea;
+    }
+
+    _createEmergencyButton() {
+        const button = new St.Button({
+            style_class: 'emergency-call-button',
+            label: 'Emergency',
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+        const callsApp = Shell.AppSystem.get_default().lookup_app('org.gnome.Calls.desktop');
+        if (!callsApp)
+            button.add_style_class_name('unavailable');
+        button.connect('clicked', () => {
+            if (callsApp) {
+                callsApp.activate_full(-1, 0);
+                this.emit('show-emergency-calls');
+            }
+        });
+        return button;
+    }
+
+    // The phone's two ways in: the PIN keypad with a dot per digit, or the
+    // prompt's entry with the on-screen keyboard
+    _showKeypad(shown) {
+        this._keypadShown = shown;
+
+        // What is not shown keeps its place, so that the sheet stays as high
+        this._pinUnlockKeyboard.setShown(shown);
+        this._pinEntryIndicator.opacity = shown ? 255 : 0;
+        this._emergencyButton.opacity = shown ? 255 : 0;
+        this._emergencyButton.reactive = shown;
+        this._passwordActions.visible = !shown;
+        this._useKeypadButton.visible = this._keypadByDefault;
+
+        // What was typed for one does not carry over to the other
+        this._authPrompt._entry.text = '';
+        this._syncEntry();
+    }
+
+    // The entry takes the focus, and with it the on-screen keyboard, only
+    // while the prompt is on screen
+    _syncEntry() {
+        if (Main.layoutManager.size_class !== SizeClass.XSMALL)
+            return;
+
+        this._authPrompt.mayFocusEntry = this._activePage === this._promptBox;
+        // Set again even if unchanged: this brings back an entry that clear()
+        // hid while its question stays open
+        this._authPrompt.mayShowEntry = !this._keypadShown;
+    }
+
+    // The clock is up: forget what was typed, and a switch to the other input
+    _onPromptHidden() {
+        this._authPrompt.clear();
+        if (Main.layoutManager.size_class === SizeClass.XSMALL)
+            this._showKeypad(this._keypadByDefault);
     }
 
     _maybeDestroyAuthPrompt() {
@@ -590,19 +655,15 @@ export const UnlockDialog = GObject.registerClass({
             this._authIndicatorButton = null;
         }
 
-        if (this._pinUnlockKeyboard) {
-            this._pinUnlockKeyboard.destroy();
+        if (this._inputArea) {
+            this._inputArea.destroy();
+            this._inputArea = null;
             this._pinUnlockKeyboard = null;
         }
 
         if (this._pinEntryIndicator) {
             this._pinEntryIndicator.destroy();
             this._pinEntryIndicator = null;
-        }
-
-        if (this._emergencyButton) {
-            this._emergencyButton.destroy();
-            this._emergencyButton = null;
         }
     }
 
@@ -622,7 +683,7 @@ export const UnlockDialog = GObject.registerClass({
             onStopped: () => {
                 this._promptBoxHidden = this._activePage === this._clockNotificationsBox;
                 if (this._promptBoxHidden)
-                    this._authPrompt.clear();
+                    this._onPromptHidden();
             },
         });
     }
@@ -636,6 +697,7 @@ export const UnlockDialog = GObject.registerClass({
 
         this._clickGesture.enabled = false;
         this._promptBoxHidden = false;
+        this._syncEntry();
 
         this._promptBox.ease({
             translation_y: 0,
@@ -644,7 +706,7 @@ export const UnlockDialog = GObject.registerClass({
             onStopped: () => {
                 this._promptBoxHidden = this._activePage === this._clockNotificationsBox;
                 if (this._promptBoxHidden)
-                    this._authPrompt.clear();
+                    this._onPromptHidden();
             },
         });
     }
@@ -740,6 +802,7 @@ export const UnlockDialog = GObject.registerClass({
             : this._clockNotificationsBox;
 
         this._clickGesture.enabled = this._activePage === this._clockNotificationsBox;
+        this._syncEntry();
 
         this._promptBox.ease({
             translation_y: (1 - endProgress) * this._promptBoxHeight,
@@ -748,7 +811,7 @@ export const UnlockDialog = GObject.registerClass({
             onStopped: () => {
                 this._promptBoxHidden = this._activePage === this._clockNotificationsBox;
                 if (this._promptBoxHidden)
-                    this._authPrompt.clear();
+                    this._onPromptHidden();
 
                 endCb();
             },

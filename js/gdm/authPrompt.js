@@ -155,6 +155,12 @@ export const PinUnlockKeyboard = GObject.registerClass({
         this._createGrid();
     }
 
+    // Keeps its place in the layout while it is not shown
+    setShown(shown) {
+        this.opacity = shown ? 255 : 0;
+        this.get_children().forEach(button => (button.reactive = shown));
+    }
+
     _createGrid() {
         let number = 1;
         const buttons = [];
@@ -353,6 +359,7 @@ export const AuthPrompt = GObject.registerClass({
         this._cancelledRetries = 0;
         this._userInfoVisible = true;
         this._mayShowEntry = true;
+        this._mayFocusEntry = true;
 
         this.connect('notify::prompt-step', () => this._updateCancelButton());
 
@@ -539,8 +546,7 @@ export const AuthPrompt = GObject.registerClass({
 
         this._entry = this._passwordEntry;
         this._entryArea.add_child(this._entry);
-        if (this._entry.visible)
-            this._entry.grab_key_focus();
+        this._grabEntryFocus();
         this._inactiveEntry = this._textEntry;
 
         this._timedLoginIndicator = new St.Bin({
@@ -673,6 +679,13 @@ export const AuthPrompt = GObject.registerClass({
         this.emit('next');
     }
 
+    // Focusing the entry raises the on-screen keyboard, so a hidden entry, or
+    // one on a page that is not shown, must not take the focus
+    _grabEntryFocus() {
+        if (this._entry.visible && this._mayFocusEntry)
+            this._entry.grab_key_focus();
+    }
+
     updateEntry(secret) {
         let newEntry, inactiveEntry;
 
@@ -779,14 +792,17 @@ export const AuthPrompt = GObject.registerClass({
         this.emit('prompted');
 
         // If we're showing a message and no auth widget is currently visible,
-        // show the entry area to allow getting a preemptive answer
+        // show the entry area to allow getting a preemptive answer. While the
+        // entry may not be shown, as on the phone's PIN keypad, only make it
+        // take input
         if (message &&
             type < UserVerifier.MessageType.ERROR &&
             !this._entryArea.visible &&
             !this._authList.visible &&
             !this._authButton.visible &&
             !this._webLoginDialog.visible) {
-            this._fadeInElement(this._entryArea);
+            if (this._mayShowEntry)
+                this._fadeInElement(this._entryArea);
             this.updateSensitivity({sensitive: true});
         }
 
@@ -985,8 +1001,8 @@ export const AuthPrompt = GObject.registerClass({
         });
 
         if (!reuseEntryText) {
-            this._entry.hint_text = '';
-            this._inactiveEntry.hint_text = '';
+            // The hint stays: the question it names is still open, and
+            // setQuestion() replaces it with the next one
             this._entryArea.hide();
             this._entry.text = '';
             this._inactiveEntry.text = '';
@@ -1020,7 +1036,7 @@ export const AuthPrompt = GObject.registerClass({
             // invisible while still taking the typed password
             this._entry.show();
             this._fadeInElement(this._entryArea);
-            this._entry.grab_key_focus();
+            this._grabEntryFocus();
         }
         this.updateSensitivity({sensitive: true});
     }
@@ -1189,7 +1205,9 @@ export const AuthPrompt = GObject.registerClass({
         authWidget.reactive = sensitive;
 
         if (sensitive) {
-            if (this._entry.visible)
+            if (authWidget === this._entry)
+                this._grabEntryFocus();
+            else if (this._entry.visible)
                 authWidget.grab_key_focus();
         } else {
             this.grab_key_focus();
@@ -1320,15 +1338,14 @@ export const AuthPrompt = GObject.registerClass({
         }
 
         if (this._mainContent === this._inputWell)
-            this._entry.grab_key_focus();
+            this._grabEntryFocus();
     }
 
     addCharacter(unichar) {
         if (!this._entry.reactive)
             return;
 
-        if (this._entry.visible)
-            this._entry.grab_key_focus();
+        this._grabEntryFocus();
         this._entry.clutter_text.insert_unichar(unichar);
     }
 
@@ -1413,6 +1430,10 @@ export const AuthPrompt = GObject.registerClass({
         this.notify('user-info-visible');
     }
 
+    set mayFocusEntry(mayFocus) {
+        this._mayFocusEntry = mayFocus;
+    }
+
     set mayShowEntry(mayShow) {
         this._mayShowEntry = mayShow;
 
@@ -1424,7 +1445,7 @@ export const AuthPrompt = GObject.registerClass({
             this._fadeInElement(this._entryArea);
             if (!this._hasCancelButton)
                 this.cancelButton.show();
-            this._entry.grab_key_focus();
+            this._grabEntryFocus();
         }
 
         if (!mayShow) {
