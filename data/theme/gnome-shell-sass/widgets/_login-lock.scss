@@ -45,9 +45,16 @@ $_gdm_dialog_width: 21em;
     spacing: 0px;
     margin-bottom: 10px;
 
+    .login-dialog-prompt-entry-area {
+      margin: 0 $base_margin;
+    }
+
+    // as high as a finger needs, centred in the row of the back button
     .login-dialog-prompt-entry {
-      margin-top: 14px;
-      margin-bottom: 10px;
+      min-height: 24px;
+      margin: 8px 0;
+      padding-top: 10px;
+      padding-bottom: 10px;
     }
   }
 }

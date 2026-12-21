@@ -99,12 +99,17 @@
   }
 }
 
-.emergency-call-button {
+.password-actions {
+  spacing: 12px;
+}
+
+.emergency-call-button,
+.use-keypad-button {
   background-color: rgba(255,255,255,0.3);
   border-radius: 99px;
   font-size: 10pt;
   font-weight: bold;
-  padding: 10px 10px;
+  padding: 10px 16px;
   margin-top: 6px;
   margin-bottom: 10px;
 
