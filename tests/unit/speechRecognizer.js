@@ -1,4 +1,5 @@
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 
 import * as SpeechRecognizer from 'resource:///org/gnome/shell/misc/speechRecognizer.js';
 
@@ -139,5 +140,220 @@ describe('openSocketPair()', () => {
         } finally {
             ours.close();
         }
+    });
+});
+
+describe('SpeechRecognizerClient', () => {
+    const NAME = 'org.atollos.Speech.Recognizer';
+    const GERMAN = [['German', 'de-small', 1, ['de']]];
+    const ENGLISH = [['English', 'en-small', 1, ['en']]];
+
+    // A session bus with one provider, as far as the client sees it
+    class FakeBus {
+        running = false;
+        activatable = true;
+        models = GERMAN;
+        fails = false;
+        directories = null;
+        reads = [];
+
+        signal_subscribe(_sender, _iface, member, _path, _arg0, _flags, callback) {
+            if (member === 'NameOwnerChanged')
+                this._nameOwnerChanged = callback;
+            return 1;
+        }
+
+        signal_unsubscribe() {}
+
+        async call(_dest, _path, _iface, method, _params, _type, flags) {
+            if (method === 'ListNames')
+                return new GLib.Variant('(as)', [this.running ? [NAME] : []]);
+            if (method === 'ListActivatableNames')
+                return new GLib.Variant('(as)', [this.activatable ? [NAME] : []]);
+
+            this.reads.push(flags);
+            if (!this.running && flags !== Gio.DBusCallFlags.NONE)
+                throw new Error('Not running');
+            if (this.fails)
+                throw new Error('No reply');
+            this.running = true;
+            const properties = {
+                Models: new GLib.Variant('a(sstas)', this.models),
+            };
+            if (this.directories)
+                properties.ModelDirectories = new GLib.Variant('as', this.directories);
+            return new GLib.Variant('(a{sv})', [properties]);
+        }
+
+        setRunning(running) {
+            this.running = running;
+            this._nameOwnerChanged(null, null, null, null, null,
+                new GLib.Variant('(sss)',
+                    [NAME, running ? '' : ':1.1', running ? ':1.1' : '']));
+        }
+    }
+
+    function refreshed(client) {
+        return new Promise(resolve => {
+            const id = client.connect('providers-changed', () => {
+                client.disconnect(id);
+                resolve();
+            });
+        });
+    }
+
+    async function setRunning(client, bus, running) {
+        const done = refreshed(client);
+        bus.setRunning(running);
+        await done;
+    }
+
+    async function newClient(bus) {
+        const client = new SpeechRecognizer.SpeechRecognizerClient(bus, 100);
+        await refreshed(client);
+        return client;
+    }
+
+    it('may start a provider to read its models the first time', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+
+        expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+        expect(client.findRecognizer(['de'])?.busName).toBe(NAME);
+    });
+
+    it('keeps the models and reads nothing when the provider exits', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+        bus.reads = [];
+        await setRunning(client, bus, false);
+
+        expect(bus.reads).toEqual([]);
+        expect(client.findRecognizer(['de'])?.busName).toBe(NAME);
+    });
+
+    it('reads the models again, without starting it, when it appears', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+        await setRunning(client, bus, false);
+        bus.reads = [];
+        bus.models = ENGLISH;
+        await setRunning(client, bus, true);
+
+        expect(bus.reads).toEqual([Gio.DBusCallFlags.NO_AUTO_START]);
+        expect(client.findRecognizer(['de'])).toBeNull();
+        expect(client.findRecognizer(['en'])?.busName).toBe(NAME);
+    });
+
+    it('keeps the models when a running provider does not answer', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+        bus.fails = true;
+        await setRunning(client, bus, true);
+
+        expect(client.findRecognizer(['de'])?.busName).toBe(NAME);
+    });
+
+    it('forgets a provider that is gone and cannot be started', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+        bus.activatable = false;
+        await setRunning(client, bus, false);
+
+        expect(client.findRecognizer(['de'])).toBeNull();
+    });
+
+    it('does not start a provider again that failed its first read', async () => {
+        const bus = new FakeBus();
+        bus.fails = true;
+        const client = await newClient(bus);
+        bus.reads = [];
+        await setRunning(client, bus, false);
+
+        expect(bus.reads).toEqual([]);
+    });
+
+    describe('with model directories', () => {
+        let root, models, bus, client;
+
+        const sleep = ms => new Promise(resolve => {
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                resolve();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        const mkdir = path => GLib.mkdir_with_parents(path, 0o700);
+        const write = path => GLib.file_set_contents(path, 'x');
+        const remove = path => Gio.File.new_for_path(path).delete(null);
+
+        beforeEach(async () => {
+            root = GLib.Dir.make_tmp('speech-XXXXXX');
+            // Not there yet, as before the first model package is installed
+            models = `${root}/provider/models`;
+            bus = new FakeBus();
+            bus.directories = [models];
+            client = await newClient(bus);
+            await setRunning(client, bus, false);
+            bus.reads = [];
+        });
+
+        afterEach(() => client.destroy());
+
+        it('starts the provider once when a model is installed', async () => {
+            bus.models = ENGLISH;
+            mkdir(`${models}/en`);
+            write(`${models}/en/weights`);
+            await sleep(400);
+
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+            expect(client.findRecognizer(['en'])?.busName).toBe(NAME);
+        });
+
+        it('sees files written into a model and a model removed', async () => {
+            mkdir(`${models}/en/am`);
+            await sleep(400);
+            await setRunning(client, bus, false);
+            bus.reads = [];
+
+            write(`${models}/en/am/weights`);
+            await sleep(400);
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+            await setRunning(client, bus, false);
+            bus.reads = [];
+
+            remove(`${models}/en/am/weights`);
+            remove(`${models}/en/am`);
+            remove(`${models}/en`);
+            remove(models);
+            await sleep(400);
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+        });
+
+        it('reads nothing for a change beside a missing directory', async () => {
+            write(`${root}/other`);
+            await sleep(400);
+
+            expect(bus.reads).toEqual([]);
+        });
+
+        it('starts a running provider anew only after it exits', async () => {
+            await setRunning(client, bus, true);
+            bus.reads = [];
+            mkdir(`${models}/en`);
+            await sleep(400);
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NO_AUTO_START]);
+
+            bus.reads = [];
+            await setRunning(client, bus, false);
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+        });
+
+        it('stops watching when destroyed', async () => {
+            client.destroy();
+            mkdir(`${models}/en`);
+            await sleep(400);
+
+            expect(bus.reads).toEqual([]);
+        });
     });
 });

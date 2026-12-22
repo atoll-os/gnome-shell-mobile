@@ -22,6 +22,12 @@ const SIGTERM = 15;
 // How long a provider may take to close the result pipe after the audio ended
 const STOP_TIMEOUT_SECONDS = 5;
 
+// How long a provider's model directories must be quiet after a change, so
+// that an installation has finished when the models are read
+const MODEL_SETTLE_MS = 10000;
+// How far below a model directory a change is seen: model/subdirectory
+const MODEL_WATCH_DEPTH = 2;
+
 const RECORD_COMMAND = [
     'pw-record', '--raw', '--rate', '16000', '--channels', '1', '--format', 's16', '-',
 ];
@@ -184,12 +190,144 @@ export function openSocketPair() {
     }
 }
 
+/**
+ * Calls back once the files under some directories have changed and been
+ * quiet again for a while. A directory that does not exist is waited for at
+ * its nearest existing parent: a file monitor on a missing path would poll.
+ */
+class DirectoryWatch {
+    constructor(paths, settleMs, callback) {
+        this._paths = paths.filter(path => GLib.path_is_absolute(path));
+        this._settleMs = settleMs;
+        this._callback = callback;
+        this._monitors = new Map();
+        this._timeoutId = 0;
+        this._update();
+    }
+
+    destroy() {
+        for (const {monitor} of this._monitors.values())
+            monitor.cancel();
+        this._monitors.clear();
+
+        if (this._timeoutId)
+            GLib.source_remove(this._timeoutId);
+        this._timeoutId = 0;
+    }
+
+    // What to monitor now: directory -> the names in it that matter, or null
+    // for all of them
+    _wanted() {
+        const wanted = new Map();
+        const addTree = (path, depth) => {
+            wanted.set(path, null);
+            if (depth === 0)
+                return;
+
+            let children;
+            try {
+                children = Gio.File.new_for_path(path).enumerate_children(
+                    'standard::name,standard::type', Gio.FileQueryInfoFlags.NONE, null);
+            } catch {
+                return;
+            }
+            let info;
+            while ((info = children.next_file(null))) {
+                if (info.get_file_type() === Gio.FileType.DIRECTORY)
+                    addTree(`${path}/${info.get_name()}`, depth - 1);
+            }
+        };
+
+        for (let path of this._paths) {
+            if (GLib.file_test(path, GLib.FileTest.IS_DIR)) {
+                addTree(path, MODEL_WATCH_DEPTH);
+                continue;
+            }
+
+            let name;
+            do {
+                name = GLib.path_get_basename(path);
+                path = GLib.path_get_dirname(path);
+            } while (!GLib.file_test(path, GLib.FileTest.IS_DIR));
+
+            if (!wanted.has(path))
+                wanted.set(path, new Set());
+            wanted.get(path)?.add(name);
+        }
+        return wanted;
+    }
+
+    _update() {
+        const wanted = this._wanted();
+
+        for (const [path, {monitor}] of this._monitors) {
+            if (!wanted.has(path)) {
+                monitor.cancel();
+                this._monitors.delete(path);
+            }
+        }
+
+        for (const [path, names] of wanted) {
+            const existing = this._monitors.get(path);
+            if (existing) {
+                existing.names = names;
+                continue;
+            }
+
+            try {
+                const monitor = Gio.File.new_for_path(path).monitor_directory(
+                    Gio.FileMonitorFlags.WATCH_MOVES, null);
+                this._monitors.set(path, {monitor, names});
+                monitor.connect('changed',
+                    (_m, file, otherFile, event) => this._onChanged(path, file, otherFile, event));
+            } catch (e) {
+                console.debug(`Could not monitor ${path}: ${e.message}`);
+            }
+        }
+    }
+
+    _onChanged(path, file, otherFile, event) {
+        const entry = this._monitors.get(path);
+        if (!entry)
+            return;
+
+        const {names} = entry;
+        if (names && ![file, otherFile].some(f => f && names.has(f.get_basename())))
+            return;
+
+        // A directory that is gone would be polled for
+        if (event === Gio.FileMonitorEvent.DELETED && file.get_path() === path) {
+            entry.monitor.cancel();
+            this._monitors.delete(path);
+        }
+        this._update();
+
+        if (this._timeoutId)
+            GLib.source_remove(this._timeoutId);
+        this._timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._settleMs, () => {
+            this._timeoutId = 0;
+            this._callback();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+}
+
 export class SpeechRecognizerClient extends Signals.EventEmitter {
-    constructor() {
+    /**
+     * @param {Gio.DBusConnection} connection The session bus
+     * @param {number} settleMs How long model directories must be quiet after
+     *   a change before the models are read again
+     */
+    constructor(connection = Gio.DBus.session, settleMs = MODEL_SETTLE_MS) {
         super();
 
-        this._connection = Gio.DBus.session;
+        this._connection = connection;
+        this._settleMs = settleMs;
         this._providers = new Map();
+        // Per provider, a watch on its model directories
+        this._watches = new Map();
+        // Providers whose models changed on disk since they were last started
+        this._stale = new Set();
         this._refreshing = false;
         this._refreshAgain = false;
         this._destroyed = false;
@@ -216,6 +354,10 @@ export class SpeechRecognizerClient extends Signals.EventEmitter {
         for (const id of this._subscriptions)
             this._connection.signal_unsubscribe(id);
         this._subscriptions = [];
+
+        for (const {watch} of this._watches.values())
+            watch.destroy();
+        this._watches.clear();
     }
 
     get connection() {
@@ -244,12 +386,30 @@ export class SpeechRecognizerClient extends Signals.EventEmitter {
         return reply.deepUnpack()[0];
     }
 
-    async _readModels(name) {
+    async _readProvider(name, flags) {
         const reply = await this._connection.call(
-            name, objectPathForName(name), PROPERTIES_IFACE, 'Get',
-            new GLib.Variant('(ss)', [RECOGNIZER_IFACE, 'Models']),
-            new GLib.VariantType('(v)'), Gio.DBusCallFlags.NONE, 5000, null);
-        return parseModels(reply.get_child_value(0).get_variant().recursiveUnpack());
+            name, objectPathForName(name), PROPERTIES_IFACE, 'GetAll',
+            new GLib.Variant('(s)', [RECOGNIZER_IFACE]),
+            new GLib.VariantType('(a{sv})'), flags, 5000, null);
+        const properties = reply.recursiveUnpack()[0];
+        return {
+            models: parseModels(properties.Models),
+            directories: properties.ModelDirectories ?? [],
+        };
+    }
+
+    _watchDirectories(name, directories) {
+        const key = JSON.stringify(directories);
+        const old = this._watches.get(name);
+        if (old?.key === key)
+            return;
+
+        old?.watch.destroy();
+        const watch = new DirectoryWatch(directories, this._settleMs, () => {
+            this._stale.add(name);
+            this._refresh();
+        });
+        this._watches.set(name, {key, watch});
     }
 
     async _refresh() {
@@ -271,13 +431,14 @@ export class SpeechRecognizerClient extends Signals.EventEmitter {
     }
 
     async _refreshOnce() {
-        let names;
+        let names, running;
         try {
-            const lists = await Promise.all([
+            const [owned, activatable] = await Promise.all([
                 this._listNames('ListNames'),
                 this._listNames('ListActivatableNames'),
             ]);
-            names = new Set(lists.flat().filter(isRecognizerName));
+            running = new Set(owned);
+            names = new Set([...owned, ...activatable].filter(isRecognizerName));
         } catch (e) {
             console.warn(`Could not list speech recognizers: ${e.message}`);
             return;
@@ -285,15 +446,46 @@ export class SpeechRecognizerClient extends Signals.EventEmitter {
 
         const providers = new Map();
         await Promise.all([...names].map(async name => {
+            // A provider may exit when idle. Reading may start one only the
+            // first time and once its models changed on disk, or it would be
+            // started again each time it exits; otherwise its models are read
+            // while it runs
+            const known = this._providers.get(name);
+            const isRunning = running.has(name);
+            const stale = this._stale.has(name);
+            if (known && !isRunning && !stale) {
+                providers.set(name, known);
+                return;
+            }
+
+            // A running provider may have looked before the change, so it
+            // stays stale until it has been started anew
+            if (!isRunning)
+                this._stale.delete(name);
+
+            const flags = known && isRunning
+                ? Gio.DBusCallFlags.NO_AUTO_START
+                : Gio.DBusCallFlags.NONE;
             try {
-                providers.set(name, await this._readModels(name));
+                const {models, directories} = await this._readProvider(name, flags);
+                providers.set(name, models);
+                if (!this._destroyed)
+                    this._watchDirectories(name, directories);
             } catch (e) {
                 console.debug(`Could not read the models of ${name}: ${e.message}`);
+                providers.set(name, known ?? []);
             }
         }));
 
         if (this._destroyed)
             return;
+
+        for (const [name, {watch}] of this._watches) {
+            if (!providers.has(name)) {
+                watch.destroy();
+                this._watches.delete(name);
+            }
+        }
 
         this._providers = providers;
         this.emit('providers-changed');
