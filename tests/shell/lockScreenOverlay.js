@@ -106,25 +106,4 @@ export async function run() {
 
     await Scripting.destroyTestWindows();
     await Scripting.waitLeisure();
-
-    // The emergency button brings over a call that started before locking
-    const ongoingCall = await openTestWindow();
-    screenShield.lock(false);
-    await Scripting.waitLeisure();
-    console.assert(ongoingCall.get_compositor_private().get_parent() === global.window_group,
-        'Expected the ongoing call to stay behind the lock screen');
-    screenShield._dialog.emit('show-emergency-calls');
-    await waitForSlide(screenShield);
-    console.assert(ongoingCall.get_compositor_private().get_parent() === overlayWindowGroup,
-        'Expected the emergency button to show the ongoing call');
-    console.assert(screenShield._showingOverlayWindows,
-        'Expected the lock screen to slide over to the ongoing call');
-
-    screenShield.deactivate(false);
-    await Scripting.waitLeisure();
-    console.assert(ongoingCall.get_compositor_private().get_parent() === global.window_group,
-        'Expected the ongoing call to be back in the window group');
-
-    await Scripting.destroyTestWindows();
-    await Scripting.waitLeisure();
 }

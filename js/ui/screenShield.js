@@ -315,17 +315,6 @@ export class ScreenShield extends Signals.EventEmitter {
         });
     }
 
-    _showEmergencyCalls() {
-        // Calls may have mapped its window before the screen got locked
-        for (const actor of global.get_window_actors()) {
-            if (!this._overlayWindows.has(actor.meta_window))
-                this._onWindowMapped(actor);
-        }
-
-        if (this._overlayWindows.size > 0)
-            this._showOverlayWindows(true);
-    }
-
     _setActive(active) {
         const prevIsActive = this._isActive;
         this._isActive = active;
@@ -640,9 +629,6 @@ export class ScreenShield extends Signals.EventEmitter {
                 this.deactivate(true);
                 return false;
             }
-
-            this._dialog.connect('show-emergency-calls',
-                this._showEmergencyCalls.bind(this));
 
             this._wakeUpScreenId = this._dialog.connect(
                 'wake-up-screen', this._wakeUpScreen.bind(this));
