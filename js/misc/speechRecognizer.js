@@ -185,10 +185,13 @@ export function openSocketPair() {
 }
 
 export class SpeechRecognizerClient extends Signals.EventEmitter {
-    constructor() {
+    /**
+     * @param {Gio.DBusConnection} connection The session bus
+     */
+    constructor(connection = Gio.DBus.session) {
         super();
 
-        this._connection = Gio.DBus.session;
+        this._connection = connection;
         this._providers = new Map();
         this._refreshing = false;
         this._refreshAgain = false;
@@ -244,11 +247,11 @@ export class SpeechRecognizerClient extends Signals.EventEmitter {
         return reply.deepUnpack()[0];
     }
 
-    async _readModels(name) {
+    async _readModels(name, flags) {
         const reply = await this._connection.call(
             name, objectPathForName(name), PROPERTIES_IFACE, 'Get',
             new GLib.Variant('(ss)', [RECOGNIZER_IFACE, 'Models']),
-            new GLib.VariantType('(v)'), Gio.DBusCallFlags.NONE, 5000, null);
+            new GLib.VariantType('(v)'), flags, 5000, null);
         return parseModels(reply.get_child_value(0).get_variant().recursiveUnpack());
     }
 
@@ -271,13 +274,14 @@ export class SpeechRecognizerClient extends Signals.EventEmitter {
     }
 
     async _refreshOnce() {
-        let names;
+        let names, running;
         try {
-            const lists = await Promise.all([
+            const [owned, activatable] = await Promise.all([
                 this._listNames('ListNames'),
                 this._listNames('ListActivatableNames'),
             ]);
-            names = new Set(lists.flat().filter(isRecognizerName));
+            running = new Set(owned);
+            names = new Set([...owned, ...activatable].filter(isRecognizerName));
         } catch (e) {
             console.warn(`Could not list speech recognizers: ${e.message}`);
             return;
@@ -285,10 +289,23 @@ export class SpeechRecognizerClient extends Signals.EventEmitter {
 
         const providers = new Map();
         await Promise.all([...names].map(async name => {
+            // A provider may exit when idle. Reading may start one only the
+            // first time, or it would be started again each time it exits;
+            // after that its models are read while it runs
+            const known = this._providers.get(name);
+            if (known && !running.has(name)) {
+                providers.set(name, known);
+                return;
+            }
+
+            const flags = known
+                ? Gio.DBusCallFlags.NO_AUTO_START
+                : Gio.DBusCallFlags.NONE;
             try {
-                providers.set(name, await this._readModels(name));
+                providers.set(name, await this._readModels(name, flags));
             } catch (e) {
                 console.debug(`Could not read the models of ${name}: ${e.message}`);
+                providers.set(name, known ?? []);
             }
         }));
 

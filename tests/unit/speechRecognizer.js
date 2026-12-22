@@ -1,4 +1,5 @@
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 
 import * as SpeechRecognizer from 'resource:///org/gnome/shell/misc/speechRecognizer.js';
 
@@ -139,5 +140,131 @@ describe('openSocketPair()', () => {
         } finally {
             ours.close();
         }
+    });
+});
+
+describe('SpeechRecognizerClient', () => {
+    const NAME = 'org.atollos.Speech.Recognizer';
+    const GERMAN = [['German', 'de-small', 1, ['de']]];
+    const ENGLISH = [['English', 'en-small', 1, ['en']]];
+
+    // A session bus with one provider, as far as the client sees it
+    class FakeBus {
+        running = false;
+        activatable = true;
+        models = GERMAN;
+        fails = false;
+        reads = [];
+
+        signal_subscribe(_sender, _iface, member, _path, _arg0, _flags, callback) {
+            if (member === 'NameOwnerChanged')
+                this._nameOwnerChanged = callback;
+            return 1;
+        }
+
+        signal_unsubscribe() {}
+
+        async call(_dest, _path, _iface, method, _params, _type, flags) {
+            if (method === 'ListNames')
+                return new GLib.Variant('(as)', [this.running ? [NAME] : []]);
+            if (method === 'ListActivatableNames')
+                return new GLib.Variant('(as)', [this.activatable ? [NAME] : []]);
+
+            this.reads.push(flags);
+            if (!this.running && flags !== Gio.DBusCallFlags.NONE)
+                throw new Error('Not running');
+            if (this.fails)
+                throw new Error('No reply');
+            this.running = true;
+            return new GLib.Variant('(v)',
+                [new GLib.Variant('a(sstas)', this.models)]);
+        }
+
+        setRunning(running) {
+            this.running = running;
+            this._nameOwnerChanged(null, null, null, null, null,
+                new GLib.Variant('(sss)',
+                    [NAME, running ? '' : ':1.1', running ? ':1.1' : '']));
+        }
+    }
+
+    function refreshed(client) {
+        return new Promise(resolve => {
+            const id = client.connect('providers-changed', () => {
+                client.disconnect(id);
+                resolve();
+            });
+        });
+    }
+
+    async function setRunning(client, bus, running) {
+        const done = refreshed(client);
+        bus.setRunning(running);
+        await done;
+    }
+
+    async function newClient(bus) {
+        const client = new SpeechRecognizer.SpeechRecognizerClient(bus);
+        await refreshed(client);
+        return client;
+    }
+
+    it('may start a provider to read its models the first time', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+
+        expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+        expect(client.findRecognizer(['de'])?.busName).toBe(NAME);
+    });
+
+    it('keeps the models and reads nothing when the provider exits', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+        bus.reads = [];
+        await setRunning(client, bus, false);
+
+        expect(bus.reads).toEqual([]);
+        expect(client.findRecognizer(['de'])?.busName).toBe(NAME);
+    });
+
+    it('reads the models again, without starting it, when it appears', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+        await setRunning(client, bus, false);
+        bus.reads = [];
+        bus.models = ENGLISH;
+        await setRunning(client, bus, true);
+
+        expect(bus.reads).toEqual([Gio.DBusCallFlags.NO_AUTO_START]);
+        expect(client.findRecognizer(['de'])).toBeNull();
+        expect(client.findRecognizer(['en'])?.busName).toBe(NAME);
+    });
+
+    it('keeps the models when a running provider does not answer', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+        bus.fails = true;
+        await setRunning(client, bus, true);
+
+        expect(client.findRecognizer(['de'])?.busName).toBe(NAME);
+    });
+
+    it('forgets a provider that is gone and cannot be started', async () => {
+        const bus = new FakeBus();
+        const client = await newClient(bus);
+        bus.activatable = false;
+        await setRunning(client, bus, false);
+
+        expect(client.findRecognizer(['de'])).toBeNull();
+    });
+
+    it('does not start a provider again that failed its first read', async () => {
+        const bus = new FakeBus();
+        bus.fails = true;
+        const client = await newClient(bus);
+        bus.reads = [];
+        await setRunning(client, bus, false);
+
+        expect(bus.reads).toEqual([]);
     });
 });
