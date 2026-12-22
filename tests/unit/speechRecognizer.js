@@ -154,6 +154,7 @@ describe('SpeechRecognizerClient', () => {
         activatable = true;
         models = GERMAN;
         fails = false;
+        directories = null;
         reads = [];
 
         signal_subscribe(_sender, _iface, member, _path, _arg0, _flags, callback) {
@@ -176,8 +177,12 @@ describe('SpeechRecognizerClient', () => {
             if (this.fails)
                 throw new Error('No reply');
             this.running = true;
-            return new GLib.Variant('(v)',
-                [new GLib.Variant('a(sstas)', this.models)]);
+            const properties = {
+                Models: new GLib.Variant('a(sstas)', this.models),
+            };
+            if (this.directories)
+                properties.ModelDirectories = new GLib.Variant('as', this.directories);
+            return new GLib.Variant('(a{sv})', [properties]);
         }
 
         setRunning(running) {
@@ -204,7 +209,7 @@ describe('SpeechRecognizerClient', () => {
     }
 
     async function newClient(bus) {
-        const client = new SpeechRecognizer.SpeechRecognizerClient(bus);
+        const client = new SpeechRecognizer.SpeechRecognizerClient(bus, 100);
         await refreshed(client);
         return client;
     }
@@ -266,5 +271,89 @@ describe('SpeechRecognizerClient', () => {
         await setRunning(client, bus, false);
 
         expect(bus.reads).toEqual([]);
+    });
+
+    describe('with model directories', () => {
+        let root, models, bus, client;
+
+        const sleep = ms => new Promise(resolve => {
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                resolve();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        const mkdir = path => GLib.mkdir_with_parents(path, 0o700);
+        const write = path => GLib.file_set_contents(path, 'x');
+        const remove = path => Gio.File.new_for_path(path).delete(null);
+
+        beforeEach(async () => {
+            root = GLib.Dir.make_tmp('speech-XXXXXX');
+            // Not there yet, as before the first model package is installed
+            models = `${root}/provider/models`;
+            bus = new FakeBus();
+            bus.directories = [models];
+            client = await newClient(bus);
+            await setRunning(client, bus, false);
+            bus.reads = [];
+        });
+
+        afterEach(() => client.destroy());
+
+        it('starts the provider once when a model is installed', async () => {
+            bus.models = ENGLISH;
+            mkdir(`${models}/en`);
+            write(`${models}/en/weights`);
+            await sleep(400);
+
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+            expect(client.findRecognizer(['en'])?.busName).toBe(NAME);
+        });
+
+        it('sees files written into a model and a model removed', async () => {
+            mkdir(`${models}/en/am`);
+            await sleep(400);
+            await setRunning(client, bus, false);
+            bus.reads = [];
+
+            write(`${models}/en/am/weights`);
+            await sleep(400);
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+            await setRunning(client, bus, false);
+            bus.reads = [];
+
+            remove(`${models}/en/am/weights`);
+            remove(`${models}/en/am`);
+            remove(`${models}/en`);
+            remove(models);
+            await sleep(400);
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+        });
+
+        it('reads nothing for a change beside a missing directory', async () => {
+            write(`${root}/other`);
+            await sleep(400);
+
+            expect(bus.reads).toEqual([]);
+        });
+
+        it('starts a running provider anew only after it exits', async () => {
+            await setRunning(client, bus, true);
+            bus.reads = [];
+            mkdir(`${models}/en`);
+            await sleep(400);
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NO_AUTO_START]);
+
+            bus.reads = [];
+            await setRunning(client, bus, false);
+            expect(bus.reads).toEqual([Gio.DBusCallFlags.NONE]);
+        });
+
+        it('stops watching when destroyed', async () => {
+            client.destroy();
+            mkdir(`${models}/en`);
+            await sleep(400);
+
+            expect(bus.reads).toEqual([]);
+        });
     });
 });
