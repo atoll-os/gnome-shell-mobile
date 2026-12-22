@@ -11,6 +11,7 @@ import St from 'gi://St';
 
 import * as Background from './background.js';
 import * as Calendar from './calendar.js';
+import {EmergencyCallDialog} from './emergencyCallDialog.js';
 import * as Layout from './layout.js';
 import * as Main from './main.js';
 import {SizeClass} from './layout.js';
@@ -131,7 +132,6 @@ class UnlockDialogSwipeHint extends St.Label {
 export const UnlockDialog = GObject.registerClass({
     Signals: {
         'wake-up-screen': {},
-        'show-emergency-calls': {},
         'clock-shown': {},
         'activate-when-unlocked': {param_types: [GObject.TYPE_JSOBJECT]},
     },
@@ -588,12 +588,22 @@ export const UnlockDialog = GObject.registerClass({
         if (!callsApp)
             button.add_style_class_name('unavailable');
         button.connect('clicked', () => {
-            if (callsApp) {
-                callsApp.activate_full(-1, 0);
-                this.emit('show-emergency-calls');
-            }
+            // Not the app itself, which has the dial pad, the history and the
+            // contacts: only the emergency numbers it knows
+            if (callsApp)
+                this._showEmergencyCallDialog();
         });
         return button;
+    }
+
+    _showEmergencyCallDialog() {
+        if (this._emergencyCallDialog)
+            return;
+
+        this._emergencyCallDialog = new EmergencyCallDialog();
+        this._emergencyCallDialog.connect('destroy',
+            () => (this._emergencyCallDialog = null));
+        this._emergencyCallDialog.open();
     }
 
     // The phone's two ways in: the PIN keypad with a dot per digit, or the
@@ -628,6 +638,7 @@ export const UnlockDialog = GObject.registerClass({
 
     // The clock is up: forget what was typed, and a switch to the other input
     _onPromptHidden() {
+        this._emergencyCallDialog?.close();
         this._authPrompt.clear();
         if (Main.layoutManager.size_class === SizeClass.XSMALL)
             this._showKeypad(this._keypadByDefault);
@@ -825,6 +836,7 @@ export const UnlockDialog = GObject.registerClass({
 
     _onDestroy() {
         this.popModal();
+        this._emergencyCallDialog?.close();
 
         if (this._idleWatchId) {
             this._idleMonitor.remove_watch(this._idleWatchId);
