@@ -5,13 +5,13 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as ScreenShield from 'resource:///org/gnome/shell/ui/screenShield.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
-// This script tests that a window that opens while the screen is locked shows
-// on the lock screen if its app is allowed to, next to the lock screen dialog,
-// and goes back to the window group once the screen is unlocked.
+// This script tests that the call window of Calls, and no other window, shows
+// on the lock screen during a call, next to the lock screen dialog, and goes
+// back to the window group once the call ends or the screen is unlocked.
 
 export var METRICS = {};
 
-// The windows of the test helper stand in for the call window of Calls
+// The window of the test helper stands in for the call window of Calls
 const TEST_APP_ID = 'org.gnome.Shell.PerfHelper';
 
 /**
@@ -57,73 +57,79 @@ export async function run() {
     console.assert(overlayWindowGroup.get_parent() === Main.layoutManager.screenShieldGroup,
         'Expected the overlay window group in the screen shield');
 
-    const openedBeforeLock = await openTestWindow();
+    // The test helper stands in for Calls, but does not own its name and has no
+    // calls
+    screenShield._phoneCalls.destroy();
+    const calls = screenShield._phoneCalls = {pid: 0, ongoing: false};
+    screenShield._callWindowAppId = TEST_APP_ID;
+    const isOnTop = window =>
+        window.get_compositor_private().get_parent() === overlayWindowGroup;
+    const setCalls = params => {
+        Object.assign(calls, params);
+        screenShield._syncOverlayWindows();
+    };
+
+    const window = await openTestWindow();
+    const pid = window.get_pid();
+    setCalls({pid, ongoing: true});
+    console.assert(!isOnTop(window),
+        'Expected the call window among the others while the screen is not locked');
 
     screenShield.lock(false);
     await Scripting.waitLeisure();
     console.assert(screenShield.locked, 'Expected the screen to be locked');
-
-    const notAllowed = await openTestWindow();
-    ScreenShield.LOCK_SCREEN_OVERLAY_APP_IDS.push(TEST_APP_ID);
-    const call = await openTestWindow();
-
-    console.assert(
-        openedBeforeLock.get_compositor_private().get_parent() === global.window_group,
-        'Expected a window that opened before locking to stay behind the lock screen');
-    console.assert(
-        notAllowed.get_compositor_private().get_parent() === global.window_group,
-        'Expected a window of another app to stay behind the lock screen');
-    console.assert(call.get_compositor_private().get_parent() === overlayWindowGroup,
-        'Expected the window to show on top of the lock screen');
-    console.assert(global.display.focus_window === call,
+    console.assert(isOnTop(window),
+        'Expected the window of an ongoing call to show on top of the lock screen');
+    console.assert(global.display.focus_window === window,
         'Expected the window on top of the lock screen to have the focus');
     await waitForSlide(screenShield);
     console.assert(screenShield._showingOverlayWindows && overlayWindowGroup.translation_x === 0,
         'Expected the lock screen to slide over to the window');
 
-    // Closing the window gives the key focus back to the lock screen
-    await Scripting.destroyTestWindows();
-    await Scripting.waitLeisure();
-    const keyFocus = global.stage.get_key_focus();
-    console.assert(keyFocus && screenShield.actor.contains(keyFocus),
-        'Expected the lock screen to have the key focus again');
+    // Each of the conditions alone sends the window back behind the lock screen
+    for (const [params, what] of [
+        [{ongoing: false}, 'without a call'],
+        [{pid: pid + 1}, 'of another process than Calls'],
+        [{pid: 0}, 'while the process of Calls is not known'],
+    ]) {
+        setCalls(params);
+        console.assert(!isOnTop(window),
+            `Expected a window ${what} to stay behind the lock screen`);
+        const keyFocus = global.stage.get_key_focus();
+        console.assert(keyFocus && screenShield.actor.contains(keyFocus),
+            'Expected the lock screen to have the key focus again');
+        setCalls({pid, ongoing: true});
+        console.assert(isOnTop(window),
+            'Expected the call window back on top of the lock screen');
+    }
+    screenShield._callWindowAppId = 'org.gnome.Calls.CallWindow';
+    setCalls({});
+    console.assert(!isOnTop(window),
+        'Expected another window of Calls to stay behind the lock screen');
+
     await waitForSlide(screenShield);
     console.assert(!screenShield._showingOverlayWindows,
         'Expected the lock screen to slide back to its dialog');
+    await Scripting.destroyTestWindows();
+    await Scripting.waitLeisure();
 
+    // A window that maps before Calls tells about the call
+    screenShield._callWindowAppId = TEST_APP_ID;
+    setCalls({ongoing: false});
     const nextCall = await openTestWindow();
-    const actor = nextCall.get_compositor_private();
-    console.assert(actor.get_parent() === overlayWindowGroup,
-        'Expected the next window to show on top of the lock screen');
+    console.assert(!isOnTop(nextCall),
+        'Expected the window to wait for the call');
+    setCalls({ongoing: true});
+    console.assert(isOnTop(nextCall),
+        'Expected the window on top of the lock screen with the call');
 
     screenShield.deactivate(false);
     await Scripting.waitLeisure();
     console.assert(!screenShield.locked, 'Expected the screen to be unlocked');
-    console.assert(actor.get_parent() === global.window_group,
+    console.assert(nextCall.get_compositor_private().get_parent() === global.window_group,
         'Expected the window to be back in the window group');
     console.assert(!screenShield._showingOverlayWindows,
         'Expected the next lock to start on the lock screen dialog');
-
-    await Scripting.destroyTestWindows();
-    await Scripting.waitLeisure();
-
-    // The emergency button brings over a call that started before locking
-    const ongoingCall = await openTestWindow();
-    screenShield.lock(false);
-    await Scripting.waitLeisure();
-    console.assert(ongoingCall.get_compositor_private().get_parent() === global.window_group,
-        'Expected the ongoing call to stay behind the lock screen');
-    screenShield._dialog.emit('show-emergency-calls');
-    await waitForSlide(screenShield);
-    console.assert(ongoingCall.get_compositor_private().get_parent() === overlayWindowGroup,
-        'Expected the emergency button to show the ongoing call');
-    console.assert(screenShield._showingOverlayWindows,
-        'Expected the lock screen to slide over to the ongoing call');
-
-    screenShield.deactivate(false);
-    await Scripting.waitLeisure();
-    console.assert(ongoingCall.get_compositor_private().get_parent() === global.window_group,
-        'Expected the ongoing call to be back in the window group');
 
     await Scripting.destroyTestWindows();
     await Scripting.waitLeisure();

@@ -43,6 +43,7 @@ js/ui/components/polkitAgent.js
 js/ui/ctrlAltTab.js
 js/ui/dash.js
 js/ui/dateMenu.js
+js/ui/emergencyCallDialog.js
 js/ui/endSessionDialog.js
 js/ui/extensionDownloader.js
 js/ui/extensionSystem.js

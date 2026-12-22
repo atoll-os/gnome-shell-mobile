@@ -20,6 +20,7 @@ import * as ShellDBus from './shellDBus.js';
 import * as SmartcardManager from '../gdm/smartcardManager.js';
 
 import {adjustAnimationTime} from '../misc/animationUtils.js';
+import {PhoneCalls} from '../misc/phoneCalls.js';
 
 const SCREENSAVER_SCHEMA = 'org.gnome.desktop.screensaver';
 const LOCK_ENABLED_KEY = 'lock-enabled';
@@ -30,9 +31,11 @@ const DISABLE_LOCK_KEY = 'disable-lock-screen';
 
 const LOCKED_STATE_STR = 'screenShield.locked';
 
-// Apps whose windows show on top of the lock screen when they open while the
-// screen is locked: Calls opens a window of its own for incoming calls
-export const LOCK_SCREEN_OVERLAY_APP_IDS = ['org.gnome.Calls'];
+// The app id of the one window that shows on top of the lock screen: the window
+// Calls has for calls. Its other windows have the app id of the app, and stay
+// behind the lock screen: the dial pad, the history and the contacts are for
+// the user who unlocked
+const CALL_WINDOW_APP_ID = 'org.gnome.Calls.CallWindow';
 
 // ScreenShield animation time
 // - STANDARD_FADE_TIME is used when the session goes idle
@@ -147,6 +150,18 @@ export class ScreenShield extends Signals.EventEmitter {
         // Windows shown on top of the lock screen, and the original parents of
         // their actors
         this._overlayWindows = new Map();
+
+        // Windows that mapped and were not found to be the call window yet
+        this._newWindows = new Set();
+        this._refocusLaterId = 0;
+
+        this._callWindowAppId = CALL_WINDOW_APP_ID;
+        this._phoneCalls = new PhoneCalls();
+        this._phoneCalls.connect('changed', () => this._syncOverlayWindows());
+        global.window_manager.connectObject('map',
+            (shellwm, actor) => this._onWindowMapped(actor), this);
+        global.display.connectObject('notify::focus-window',
+            () => this._syncKeyFocus(), this);
 
         // The "long" lightbox is used for the longer (20 seconds) fade from session
         // to idle status, the "short" is used for quickly fading to black when locking
@@ -315,17 +330,6 @@ export class ScreenShield extends Signals.EventEmitter {
         });
     }
 
-    _showEmergencyCalls() {
-        // Calls may have mapped its window before the screen got locked
-        for (const actor of global.get_window_actors()) {
-            if (!this._overlayWindows.has(actor.meta_window))
-                this._onWindowMapped(actor);
-        }
-
-        if (this._overlayWindows.size > 0)
-            this._showOverlayWindows(true);
-    }
-
     _setActive(active) {
         const prevIsActive = this._isActive;
         this._isActive = active;
@@ -349,64 +353,164 @@ export class ScreenShield extends Signals.EventEmitter {
             this._loginSession.SetLockedHintAsync(locked).catch(logError);
     }
 
+    /**
+     * Whether a window may show on top of the lock screen: only the call window
+     * of Calls, and only during a call.
+     *
+     * An app picks its app id itself, so the window also has to be of the
+     * process that owns the name of Calls on the session bus. The process of a
+     * Wayland client is what the kernel says, that of an X11 client is not.
+     *
+     * @param {Meta.Window} window - the window
+     * @returns {boolean}
+     */
+    _isCallWindow(window) {
+        return this._phoneCalls.ongoing &&
+            this._phoneCalls.pid > 0 &&
+            window.get_client_type() === Meta.WindowClientType.WAYLAND &&
+            window.get_pid() === this._phoneCalls.pid &&
+            window.get_sandboxed_app_id() === null &&
+            window.get_wm_class() === this._callWindowAppId &&
+            window.get_window_type() === Meta.WindowType.NORMAL;
+    }
+
     _syncOverlayWindows() {
-        if (this._isLocked) {
-            global.window_manager.connectObject('map',
-                (shellwm, actor) => this._onWindowMapped(actor), this);
+        if (this._isGreeter)
             return;
+
+        const callWindows = global.get_window_actors()
+            .map(actor => actor.meta_window)
+            .filter(window => this._isCallWindow(window));
+        const isNew = callWindows.some(window => this._newWindows.has(window));
+        callWindows.forEach(window => this._forgetNewWindow(window));
+
+        // A call that comes in while the screen is off but not locked yet
+        // would wake up the screen, and with that unlock it, with nobody there
+        if (isNew && this._isActive && !this._isLocked &&
+            this._settings.get_boolean(LOCK_ENABLED_KEY)) {
+            // Comes back here for the windows
+            this.lock(false);
         }
 
-        global.window_manager.disconnectObject(this);
-        this._restoreOverlayWindows();
+        if (this._isLocked) {
+            for (const window of [...this._overlayWindows.keys()]) {
+                if (!callWindows.includes(window))
+                    this._removeOverlayWindow(window);
+            }
+            callWindows.forEach(window => this._addOverlayWindow(window));
+        }
+
+        if (isNew)
+            this._wakeUpScreen();
     }
 
     _restoreOverlayWindows() {
-        const overlayWindowGroup = global.compositor.get_overlay_window_group();
-        for (const [window, parent] of this._overlayWindows) {
-            window.disconnectObject(this);
+        for (const window of [...this._overlayWindows.keys()])
+            this._restoreOverlayWindow(window);
+    }
 
-            const actor = window.get_compositor_private();
-            if (actor?.get_parent() === overlayWindowGroup) {
-                overlayWindowGroup.remove_child(actor);
-                parent.add_child(actor);
-            }
+    _restoreOverlayWindow(window) {
+        const parent = this._overlayWindows.get(window);
+        this._overlayWindows.delete(window);
+        window.disconnectObject(this);
+
+        const overlayWindowGroup = global.compositor.get_overlay_window_group();
+        const actor = window.get_compositor_private();
+        if (actor?.get_parent() === overlayWindowGroup) {
+            overlayWindowGroup.remove_child(actor);
+            parent.add_child(actor);
         }
-        this._overlayWindows.clear();
     }
 
     _onWindowMapped(actor) {
         const window = actor.meta_window;
-        if (window.get_window_type() !== Meta.WindowType.NORMAL)
+
+        // Whether this is the call window may only turn out later, when Calls
+        // tells about the call
+        this._newWindows.add(window);
+        window.connectObject('unmanaged',
+            () => this._onWindowUnmanaged(window), this);
+        this._syncOverlayWindows();
+    }
+
+    _forgetNewWindow(window) {
+        if (this._newWindows.delete(window) && !this._overlayWindows.has(window))
+            window.disconnectObject(this);
+    }
+
+    _onWindowUnmanaged(window) {
+        this._newWindows.delete(window);
+        if (this._overlayWindows.has(window))
+            this._removeOverlayWindow(window);
+        else
+            window.disconnectObject(this);
+    }
+
+    _addOverlayWindow(window) {
+        if (this._overlayWindows.has(window))
             return;
 
-        // A sandboxed app can't pass itself off as another one
-        const appId = window.get_sandboxed_app_id() ?? window.get_wm_class();
-        if (!LOCK_SCREEN_OVERLAY_APP_IDS.includes(appId))
-            return;
-
+        const actor = window.get_compositor_private();
         const parent = actor.get_parent();
         this._overlayWindows.set(window, parent);
         parent.remove_child(actor);
         global.compositor.get_overlay_window_group().add_child(actor);
-        window.connectObject('unmanaged',
-            () => this._onOverlayWindowUnmanaged(window), this);
+        window.connectObject(
+            'unmanaged', () => this._onWindowUnmanaged(window),
+            'notify::wm-class', () => this._syncOverlayWindows(),
+            'notify::window-type', () => this._syncOverlayWindows(),
+            this);
 
         // While the screen is off, show the window right away: it is what
         // waking up the screen reveals
         this._showOverlayWindows(true, this._becameActiveId === 0);
         Main.activateWindow(window);
-        this._wakeUpScreen();
     }
 
-    _onOverlayWindowUnmanaged(window) {
-        window.disconnectObject(this);
-        this._overlayWindows.delete(window);
+    _removeOverlayWindow(window) {
+        this._restoreOverlayWindow(window);
 
         // The window took the key focus from the lock screen
         this._dialog?.grab_key_focus();
 
         if (this._overlayWindows.size === 0)
             this._showOverlayWindows(false);
+    }
+
+    // A window that opens behind the lock screen may get the focus, and with
+    // it what is typed, and switch to a workspace without the call window
+    _syncKeyFocus() {
+        const window = global.display.focus_window;
+        if (!this._isLocked || this._isGreeter || !window ||
+            this._overlayWindows.has(window))
+            return;
+
+        if (!global.stage.key_focus)
+            this._dialog?.grab_key_focus();
+
+        if (this._overlayWindows.size === 0 || this._refocusLaterId)
+            return;
+
+        // Not from within the change of the focus
+        const laters = global.compositor.get_laters();
+        this._refocusLaterId = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._refocusLaterId = 0;
+            this._refocusOverlayWindow();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _refocusOverlayWindow() {
+        const window = [...this._overlayWindows.keys()].at(-1);
+        if (!this._isLocked || !window)
+            return;
+
+        const {key_focus: keyFocus} = global.stage;
+        Main.activateWindow(window);
+
+        // Leave the focus where the user types the password
+        if (this._lockDialogGroup.translation_x === 0)
+            keyFocus?.grab_key_focus();
     }
 
     _activateDialog() {
@@ -640,9 +744,6 @@ export class ScreenShield extends Signals.EventEmitter {
                 this.deactivate(true);
                 return false;
             }
-
-            this._dialog.connect('show-emergency-calls',
-                this._showEmergencyCalls.bind(this));
 
             this._wakeUpScreenId = this._dialog.connect(
                 'wake-up-screen', this._wakeUpScreen.bind(this));
