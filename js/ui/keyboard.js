@@ -40,6 +40,10 @@ const EMOJI_PAGE_SEPARATION = 32;
 const KEY_SIZE = 12;
 
 const KEY_RELEASE_TIMEOUT = 50;
+
+// How far a finger on the space bar moves for the text cursor's next step
+const CURSOR_STEP = 10;
+
 const BACKSPACE_WORD_DELETE_THRESHOLD = 50;
 
 const AspectContainer = GObject.registerClass(
@@ -641,6 +645,47 @@ const Key = GObject.registerClass({
             this.keyButton.remove_style_pseudo_class('latched');
     }
 });
+
+/**
+ * Creates the gesture of a finger that slides sideways on the space bar
+ *
+ * @param {Key} spaceBar - the space bar
+ * @param {Function} onStep - called for each step, with whether it is forward
+ * @returns {Clutter.PanGesture}
+ */
+function createSpaceBarGesture(spaceBar, onStep) {
+    const gesture = new Clutter.PanGesture({
+        name: 'OSK space bar gesture',
+        pan_axis: Clutter.PanAxis.X,
+        max_n_points: 1,
+        // Before the edge drag, and with the overview's swipe between
+        // workspaces, which it then comes ahead of as the inner one
+        begin_threshold: 16,
+    });
+
+    // The finger may leave the space bar, which cancels the key, but once
+    // the key was released for another finger's, its press is over
+    let pressed = false;
+    spaceBar.connect('pressed', () => (pressed = true));
+    spaceBar.connect('released', () => (pressed = false));
+
+    let lastX = 0;
+    gesture.connect('may-recognize', () => pressed);
+    gesture.connect('recognize', () => {
+        lastX = gesture.get_centroid_abs().x;
+        onStep(lastX > gesture.get_begin_centroid_abs().x);
+    });
+    gesture.connect('pan-update', () => {
+        const {x} = gesture.get_centroid_abs();
+        while (Math.abs(x - lastX) >= CURSOR_STEP) {
+            const forward = x > lastX;
+            lastX += forward ? CURSOR_STEP : -CURSOR_STEP;
+            onStep(forward);
+        }
+    });
+
+    return gesture;
+}
 
 class KeyboardModel {
     constructor(groupName) {
@@ -2013,7 +2058,8 @@ export const Keyboard = GObject.registerClass({
                 accumulatedWidth = 0;
             }
 
-            const isMenuSpace = spaceHasMenu && commitString === ' ';
+            const isSpace = commitString === ' ';
+            const isMenuSpace = spaceHasMenu && isSpace;
 
             const button = new Key({
                 commitString,
@@ -2041,10 +2087,23 @@ export const Keyboard = GObject.registerClass({
                 });
             }
 
+            const cursorGesture = isSpace ? this._addCursorGesture(button) : null;
+
             if (isMenuSpace) {
                 button.keyButton.accessible_name = commitString;
                 button.keyButton.add_style_class_name('space-key');
                 button.connect('long-press', () => {
+                    // Not while the finger is on its way to move the cursor.
+                    // Once cancelled, the gesture has no point to ask it for.
+                    if (cursorGesture.state === Clutter.GestureState.POSSIBLE) {
+                        const way = cursorGesture.get_centroid_abs().x -
+                            cursorGesture.get_begin_centroid_abs().x;
+                        if (Math.abs(way) >= CURSOR_STEP)
+                            return;
+
+                        cursorGesture.cancel();
+                    }
+
                     this._popupLanguageMenu(button);
                     this._keyContainerGesture.cancel();
                 });
@@ -2167,6 +2226,25 @@ export const Keyboard = GObject.registerClass({
 
             layout.appendKey(button, key.width, key.height, key.leftOffset, key.rightOffset);
         }
+    }
+
+    // Lets a finger that slides sideways on the space bar move the text cursor
+    _addCursorGesture(spaceBar) {
+        const gesture = createSpaceBarGesture(spaceBar,
+            forward => this._moveCursor(forward));
+        gesture.connect('end', () => {
+            this._disableAllModifiers();
+            this._updateLevelFromHints(true);
+        });
+        spaceBar.reactive = true;
+        spaceBar.add_action(gesture);
+        return gesture;
+    }
+
+    _moveCursor(forward) {
+        const keyval = forward ? Clutter.KEY_Right : Clutter.KEY_Left;
+        this._keyboardController.keyvalPress(keyval, this._modifiers);
+        this._keyboardController.keyvalRelease(keyval, this._modifiers);
     }
 
     // Which language the keys are in, if there is more than one
