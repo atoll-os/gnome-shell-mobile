@@ -107,6 +107,9 @@ export const SwipeTracker = GObject.registerClass({
         this._initialProgress = 0;
         this._cancelProgress = 0;
         this._progress = 0;
+        this._overshoot = 0;
+        this._lowestProgress = 0;
+        this._highestProgress = 0;
 
         this._panGesture = new Clutter.PanGesture({
             min_n_points: params.allowDrag ? 1 : GESTURE_FINGER_COUNT,
@@ -239,7 +242,14 @@ export const SwipeTracker = GObject.registerClass({
             ? touchpadDistance
             : this._distance;
 
-        this._progress += delta / distance;
+        // A finger that went on past the first or the last point has to come all
+        // the way back before anything moves again. Otherwise the way back would
+        // count as a swipe to the other side.
+        const fingerProgress = this._progress + this._overshoot + delta / distance;
+        this._progress = Math.clamp(fingerProgress, this._snapPoints[0], this._snapPoints[this._snapPoints.length - 1]);
+        this._overshoot = isTouchpad ? 0 : fingerProgress - this._progress;
+        this._lowestProgress = Math.min(this._lowestProgress, fingerProgress);
+        this._highestProgress = Math.max(this._highestProgress, fingerProgress);
 
         const prevPoint = this._findPreviousPoint(this._progress);
         const nextPoint = this._findNextPoint(this._progress);
@@ -248,9 +258,16 @@ export const SwipeTracker = GObject.registerClass({
         if (nextPoint > this._peekedMaxSnapPoint)
             this._peekedMaxSnapPoint = nextPoint;
 
-        this._progress = Math.clamp(this._progress, this._snapPoints[0], this._snapPoints[this._snapPoints.length - 1]);
-
         this.emit('update', this._progress);
+    }
+
+    // Whether the finger went one way and is on its way back, and did not get
+    // farther to the other side than it had been away
+    _isComingBack(velocity) {
+        const travelled = this._progress + this._overshoot - this._initialProgress;
+        return velocity > 0
+            ? this._initialProgress - this._lowestProgress > travelled
+            : this._highestProgress - this._initialProgress > -travelled;
     }
 
     _getEndProgress(velocity, distance, isTouchpad) {
@@ -281,6 +298,12 @@ export const SwipeTracker = GObject.registerClass({
             ? this._snapPoints[this._snapPoints.length - 1]
             : this._snapPoints[this._peekedMaxSnapPoint];
         pos = Math.clamp(pos, boundsMin, boundsMax);
+
+        // The way back ends where the swipe began, however fast it is
+        if (!isTouchpad && this._isComingBack(velocity) &&
+            this._snapPoints.includes(this._initialProgress) &&
+            (pos - this._initialProgress) * velocity >= 0)
+            return this._initialProgress;
 
         const index = this._findPointForProjection(pos, velocity);
 
@@ -413,6 +436,9 @@ export const SwipeTracker = GObject.registerClass({
         this._snapPoints = snapPoints;
         this._initialProgress = currentProgress;
         this._progress = currentProgress;
+        this._overshoot = 0;
+        this._lowestProgress = currentProgress;
+        this._highestProgress = currentProgress;
         this._cancelProgress = cancelProgress;
 
         this._peekedMinSnapPoint = this._findPreviousPoint(this._progress);
