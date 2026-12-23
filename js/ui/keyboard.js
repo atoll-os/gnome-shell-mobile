@@ -22,6 +22,9 @@ import * as SwipeTracker from './swipeTracker.js';
 
 export const KEYBOARD_ANIMATION_TIME = 150;
 
+// Room left between the text cursor and the keyboard in a fullscreen window
+const FULLSCREEN_CURSOR_MARGIN = 12;
+
 const A11Y_APPLICATIONS_SCHEMA = 'org.gnome.desktop.a11y.applications';
 const SHOW_KEYBOARD = 'screen-keyboard-enabled';
 const EMOJI_PAGE_SEPARATION = 32;
@@ -715,7 +718,8 @@ class FocusTracker extends Signals.EventEmitter {
 
         if (this._currentWindow) {
             this._currentWindow.connectObject(
-                'notify::maximized-vertically', () => this.emit('window-maximize-changed'), this);
+                'notify::maximized-vertically', () => this.emit('window-maximize-changed'),
+                'notify::fullscreen', () => this.emit('window-fullscreen-changed'), this);
         }
     }
 }
@@ -1385,6 +1389,14 @@ export const Keyboard = GObject.registerClass({
             }
         });
 
+        this._focusTracker.connectObject(
+            'window-fullscreen-changed', () => this._syncFullscreenShift(), this);
+        Main.inputMethod.connectObject(
+            'cursor-location-changed', (_method, rect) => this._onCursorLocationChanged(rect), this);
+        this._shiftedWindow = null;
+        this._fullscreenShift = 0;
+        this._cursor = null;
+
         this._showIdleId = 0;
 
         this._keyboardVisible = false;
@@ -1408,6 +1420,7 @@ export const Keyboard = GObject.registerClass({
             const y = (monitor.y + monitor.height) - this.allocation.get_height();
 
             Main.inputMethod.set_input_rect(x, Math.floor(y), Math.ceil(this.allocation.get_width()), Math.ceil(this.allocation.get_height()));
+            this._syncFullscreenShift();
 
             if (this.mapped)
                 return;
@@ -1472,8 +1485,11 @@ export const Keyboard = GObject.registerClass({
         if (newTranslation < 0)
             newTranslation = 0;
 
-        if (newTranslation !== 0 && this._focusWindow)
-            this._animateWindow(this._focusWindow, false);
+        if (newTranslation !== 0) {
+            if (this._focusWindow)
+                this._animateWindow(this._focusWindow, false);
+            this._setFullscreenShift(null, 0);
+        }
 
         if (newTranslation !== 0 && this._focusPopovers.size > 0)
             this._animatePopovers(false);
@@ -1503,6 +1519,7 @@ export const Keyboard = GObject.registerClass({
 
             if (this._focusWindow)
                 this._animateWindow(this._focusWindow, true);
+            this._syncFullscreenShift();
 
             if (this._focusPopovers.size > 0)
                 this._animatePopovers(true);
@@ -1557,7 +1574,11 @@ export const Keyboard = GObject.registerClass({
             delete this._windowMovedId;
         }
 
+        this._setFullscreenShift(null, 0);
+        Main.inputMethod.disconnectObject(this);
+
         if (this._focusTracker) {
+            this._focusTracker.disconnectObject(this);
             this._focusTracker.destroy();
             delete this._focusTracker;
         }
@@ -2389,6 +2410,7 @@ export const Keyboard = GObject.registerClass({
 
         if (this._focusWindow && !Main.overview.visible)
             this._animateWindow(this._focusWindow, true);
+        this._syncFullscreenShift();
 
         if (this._focusPopovers.size > 0 && !Main.overview.visible)
             this._animatePopovers(true);
@@ -2412,6 +2434,7 @@ export const Keyboard = GObject.registerClass({
     _animateHide() {
         if (this._focusWindow)
             this._animateWindow(this._focusWindow, false);
+        this._setFullscreenShift(null, 0);
 
         if (this._focusPopovers.size > 0)
             this._animatePopovers(false);
@@ -2552,6 +2575,81 @@ export const Keyboard = GObject.registerClass({
         });
     }
 
+    // Mutter gives a fullscreen window the whole monitor, so unlike a maximized
+    // one it cannot be fitted above the keyboard, and leaving fullscreen for it
+    // would show in the client. Move the actor up instead, only as far as the
+    // text cursor needs, and not at all if there is none: a video or a game stays
+    // where it is.
+    _syncFullscreenShift() {
+        const window = this._focusWindow;
+        if (!this._keyboardVisible || Main.overview.visible || Main.modalCount > 0 ||
+            !window?.is_fullscreen() ||
+            window.get_monitor() !== Main.layoutManager.keyboardMonitor.index ||
+            !this._cursor || this._cursor.focus !== Main.inputMethod.currentFocus) {
+            this._setFullscreenShift(null, 0);
+            return;
+        }
+
+        const height = this.allocation.get_height();
+        if (!(height > 0))
+            return;
+
+        const monitor = Main.layoutManager.keyboardMonitor;
+        const top = monitor.y + monitor.height - height;
+        const {y1, y2} = this._cursor;
+
+        // Stay while the cursor can be seen, so that a cursor going up and down
+        // the lines does not take the window along
+        let shift = this._fullscreenShift;
+        if (y2 + FULLSCREEN_CURSOR_MARGIN - shift > top)
+            shift = y2 + FULLSCREEN_CURSOR_MARGIN - top;
+        else if (y1 - FULLSCREEN_CURSOR_MARGIN - shift < monitor.y)
+            shift = y1 - FULLSCREEN_CURSOR_MARGIN - monitor.y;
+
+        this._setFullscreenShift(window, Math.clamp(Math.ceil(shift), 0, Math.ceil(height)));
+    }
+
+    _setFullscreenShift(window, shift) {
+        if (shift === 0)
+            window = null;
+
+        if (this._shiftedWindow !== window) {
+            const oldActor = this._shiftedWindow?.get_compositor_private();
+            if (oldActor)
+                oldActor.translation_y = 0;
+            this._shiftedWindow?.disconnectObject(this);
+
+            this._shiftedWindow = window;
+            window?.connectObject('unmanaging',
+                () => this._setFullscreenShift(null, 0), this);
+        }
+
+        const actor = window?.get_compositor_private();
+        if (actor)
+            actor.translation_y = -shift;
+
+        if (this._fullscreenShift === shift)
+            return;
+
+        this._fullscreenShift = shift;
+
+        // Menus of the window go with it
+        if (this._keyboardVisible && this._focusPopovers.size > 0 && !Main.overview.visible)
+            this._animatePopovers(true);
+    }
+
+    _onCursorLocationChanged(rect) {
+        // Mutter takes the place of the window for this, not that of its actor,
+        // so it does not change with the shift
+        this._cursor = {
+            focus: Main.inputMethod.currentFocus,
+            y1: rect.get_y(),
+            y2: rect.get_y() + rect.get_height(),
+        };
+
+        this._syncFullscreenShift();
+    }
+
     _setFocusWindow(window) {
         if (this._focusWindow === window)
             return;
@@ -2563,6 +2661,7 @@ export const Keyboard = GObject.registerClass({
 
         if (this._focusWindow && this._keyboardVisible && !Main.overview.visible)
             this._animateWindow(this._focusWindow, true);
+        this._syncFullscreenShift();
     }
 
     _animatePopovers(show) {
@@ -2572,7 +2671,7 @@ export const Keyboard = GObject.registerClass({
         if (show) {
             const keyboardY1 = (workArea.y + workArea.height) - (this.allocation.get_height() - (this._bottomPanelBox?.allocation.get_height() ?? 0));
 
-            let highestOverlap = 0;
+            let highestOverlap = this._fullscreenShift;
             for (const popover of this._focusPopovers.keys()) {
                 const windowActor = popover.get_compositor_private();
                 if (!popover.__trackedByOSK) {
