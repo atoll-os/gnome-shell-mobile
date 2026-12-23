@@ -145,6 +145,9 @@ shell_tests = [
     'name': 'keyboardFullscreen',
   },
   {
+    'name': 'keyboardMotion',
+  },
+  {
     'name': 'lockTwice',
   },
   {
