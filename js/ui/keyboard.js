@@ -2975,9 +2975,8 @@ export const Keyboard = GObject.registerClass({
             return;
         }
 
-        const workArea = Main.layoutManager.getWorkAreaForMonitor(
-            Main.layoutManager.keyboardMonitor.index);
-        const keyboardY1 = (workArea.y + workArea.height) - (this.allocation.get_height() - (this._bottomPanelBox?.allocation.get_height() ?? 0));
+        const monitor = Main.layoutManager.keyboardMonitor;
+        const keyboardY1 = monitor.y + monitor.height - this.allocation.get_height();
 
         this._popoverShift = 0;
         for (const popover of this._focusPopovers) {
