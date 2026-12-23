@@ -6,48 +6,40 @@
       "rows": [
         [
           {
-            "height": 0.75,
             "keyval": "0xff1b",
             "label": "Esc",
             "width": 1.5
           },
           {
-            "height": 0.75,
             "keyval": "0xff09",
             "label": "Tab",
             "width": 1.5
           },
           {
             "action": "modifier",
-            "height": 0.75,
             "keyval": "0xffe3",
             "label": "Ctrl",
             "width": 1.5
           },
           {
             "action": "modifier",
-            "height": 0.75,
             "keyval": "0xffe9",
             "label": "Alt",
             "width": 1.5
           },
           {
-            "height": 0.75,
             "iconName": "go-up-symbolic",
             "keyval": "0xff52"
           },
           {
-            "height": 0.75,
             "iconName": "go-down-symbolic",
             "keyval": "0xff54"
           },
           {
-            "height": 0.75,
             "iconName": "go-previous-symbolic",
             "keyval": "0xff51"
           },
           {
-            "height": 0.75,
             "iconName": "go-next-symbolic",
             "keyval": "0xff53"
           }
@@ -261,48 +253,40 @@
       "rows": [
         [
           {
-            "height": 0.75,
             "keyval": "0xff1b",
             "label": "Esc",
             "width": 1.5
           },
           {
-            "height": 0.75,
             "keyval": "0xff09",
             "label": "Tab",
             "width": 1.5
           },
           {
             "action": "modifier",
-            "height": 0.75,
             "keyval": "0xffe3",
             "label": "Ctrl",
             "width": 1.5
           },
           {
             "action": "modifier",
-            "height": 0.75,
             "keyval": "0xffe9",
             "label": "Alt",
             "width": 1.5
           },
           {
-            "height": 0.75,
             "iconName": "go-up-symbolic",
             "keyval": "0xff52"
           },
           {
-            "height": 0.75,
             "iconName": "go-down-symbolic",
             "keyval": "0xff54"
           },
           {
-            "height": 0.75,
             "iconName": "go-previous-symbolic",
             "keyval": "0xff51"
           },
           {
-            "height": 0.75,
             "iconName": "go-next-symbolic",
             "keyval": "0xff53"
           }
@@ -550,48 +534,40 @@
       "rows": [
         [
           {
-            "height": 0.75,
             "keyval": "0xff1b",
             "label": "Esc",
             "width": 1.5
           },
           {
-            "height": 0.75,
             "keyval": "0xff09",
             "label": "Tab",
             "width": 1.5
           },
           {
             "action": "modifier",
-            "height": 0.75,
             "keyval": "0xffe3",
             "label": "Ctrl",
             "width": 1.5
           },
           {
             "action": "modifier",
-            "height": 0.75,
             "keyval": "0xffe9",
             "label": "Alt",
             "width": 1.5
           },
           {
-            "height": 0.75,
             "iconName": "go-up-symbolic",
             "keyval": "0xff52"
           },
           {
-            "height": 0.75,
             "iconName": "go-down-symbolic",
             "keyval": "0xff54"
           },
           {
-            "height": 0.75,
             "iconName": "go-previous-symbolic",
             "keyval": "0xff51"
           },
           {
-            "height": 0.75,
             "iconName": "go-next-symbolic",
             "keyval": "0xff53"
           }
