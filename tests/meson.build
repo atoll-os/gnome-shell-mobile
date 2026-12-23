@@ -142,6 +142,9 @@ shell_tests = [
     'name': 'keyboardTerminal',
   },
   {
+    'name': 'keyboardClients',
+  },
+  {
     'name': 'keyboardFullscreen',
   },
   {
