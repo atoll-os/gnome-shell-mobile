@@ -810,7 +810,11 @@ class CalendarMessageList extends St.Widget {
         });
         this._scrollView.set_policy(St.PolicyType.NEVER, St.PolicyType.EXTERNAL);
 
-        const panGesture = new Clutter.PanGesture();
+        // Sideways is not for the list: the lock screen goes over to the window
+        // of a call that way, also when the swipe begins on an empty list
+        const panGesture = new Clutter.PanGesture({
+            pan_axis: Clutter.PanAxis.Y,
+        });
         panGesture.connect('may-recognize', this._panMayRecognize.bind(this));
         panGesture.connect('pan-update', this._onPanUpdate.bind(this));
         this._scrollView.add_action(panGesture);
