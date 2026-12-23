@@ -161,19 +161,19 @@
             "width": 1.5
           },
           {
-            "action": "emoji",
-            "iconName": "smile-symbolic"
-          },
-          {
             "strings": [
               ","
             ]
           },
           {
+            "action": "emoji",
+            "iconName": "smile-symbolic"
+          },
+          {
             "strings": [
               " "
             ],
-            "width": 3
+            "width": 4
           },
           {
             "strings": [
@@ -187,10 +187,6 @@
               "'",
               "@"
             ]
-          },
-          {
-            "action": "languageMenu",
-            "iconName": "osk-layout-symbolic"
           },
           {
             "iconName": "osk-enter-symbolic",
@@ -361,19 +357,19 @@
             "width": 1.5
           },
           {
-            "action": "emoji",
-            "iconName": "smile-symbolic"
-          },
-          {
             "strings": [
               ","
             ]
           },
           {
+            "action": "emoji",
+            "iconName": "smile-symbolic"
+          },
+          {
             "strings": [
               " "
             ],
-            "width": 3
+            "width": 4
           },
           {
             "strings": [
@@ -387,10 +383,6 @@
               "'",
               "@"
             ]
-          },
-          {
-            "action": "languageMenu",
-            "iconName": "osk-layout-symbolic"
           },
           {
             "iconName": "osk-enter-symbolic",
@@ -609,29 +601,25 @@
             "width": 1.5
           },
           {
-            "action": "emoji",
-            "iconName": "smile-symbolic"
-          },
-          {
             "strings": [
               ","
             ]
           },
           {
+            "action": "emoji",
+            "iconName": "smile-symbolic"
+          },
+          {
             "strings": [
               " "
             ],
-            "width": 3
+            "width": 4
           },
           {
             "strings": [
               ".",
               "…"
             ]
-          },
-          {
-            "action": "languageMenu",
-            "iconName": "osk-layout-symbolic"
           },
           {
             "iconName": "osk-enter-symbolic",
@@ -821,10 +809,6 @@
             "width": 1.5
           },
           {
-            "action": "emoji",
-            "iconName": "smile-symbolic"
-          },
-          {
             "strings": [
               "<",
               "‹",
@@ -833,10 +817,14 @@
             ]
           },
           {
+            "action": "emoji",
+            "iconName": "smile-symbolic"
+          },
+          {
             "strings": [
               " "
             ],
-            "width": 3
+            "width": 4
           },
           {
             "strings": [
@@ -845,10 +833,6 @@
               "≥",
               "»"
             ]
-          },
-          {
-            "action": "languageMenu",
-            "iconName": "osk-layout-symbolic"
           },
           {
             "iconName": "osk-enter-symbolic",
