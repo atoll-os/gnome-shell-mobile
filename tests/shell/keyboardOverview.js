@@ -29,6 +29,11 @@ export async function run() {
     if (!stSettings.enable_animations)
         stSettings.uninhibit_animations();
 
+    // Before anything is measured: on a small monitor it makes the shell a phone's,
+    // and that has a bottom panel
+    const seat = global.stage.context.get_backend().get_default_seat();
+    const touch = seat.create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
+
     Main.overview.hide();
     await Scripting.waitLeisure();
     await Scripting.createTestWindow({width: 300, height: 300, textInput: true, redraws: true});
@@ -102,8 +107,6 @@ export async function run() {
         fitted('Opened');
     };
 
-    const seat = global.stage.context.get_backend().get_default_seat();
-    const touch = seat.create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
     const swipe = async points => {
         const now = () => GLib.get_monotonic_time();
         touch.notify_touch_down(now(), 0, ...points[0]);
@@ -126,7 +129,9 @@ export async function run() {
     const {currentFocus} = Main.inputMethod;
     for (const [what, points] of [
         ['Swiped up and back', back(line(0, -monitor.height / 4, 14))],
-        ['Swiped sideways and back', back(line(monitor.width / 4, 0, 14))],
+        ['Swiped left and back', back(line(-monitor.width / 4, 0, 14))],
+        // There is no workspace on that side
+        ['Swiped right and back', back(line(monitor.width / 4, 0, 14))],
     ]) {
         // On a wide monitor that is far enough for the next workspace
         if (points[1][0] !== points[0][0] &&
@@ -144,6 +149,20 @@ export async function run() {
         fitted(what);
         if (Main.inputMethod.currentFocus !== currentFocus)
             fail(`${what}: the text field lost the focus`);
+    }
+
+    // Swiped to the next workspace, and there the way back past an end again
+    if (Main.layoutManager.size_class === SizeClass.XSMALL) {
+        const {workspace_manager: workspaceManager} = global;
+        const active = () => workspaceManager.get_active_workspace_index();
+
+        await swipe(line(-monitor.width / 4, 0, 14));
+        if (active() !== 1)
+            fail(`Swiped left: on workspace ${active()} instead of 1`);
+        await swipe(line(monitor.width / 4, 0, 14));
+        if (active() !== 0)
+            fail(`Swiped right: on workspace ${active()} instead of 0`);
+        await until(() => global.display.focus_window === window);
     }
 
     // Swiped up
