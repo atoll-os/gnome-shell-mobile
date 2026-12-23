@@ -1628,7 +1628,7 @@ export const Keyboard = GObject.registerClass({
         this._dictationTargetId = '';
         this._speechClient = new SpeechRecognizer.SpeechRecognizerClient();
         this._speechClient.connectObject(
-            'providers-changed', () => this._onSpeechProvidersChanged(), this);
+            'providers-changed', () => this._syncDictationTarget(), this);
 
         this._currentPage = null;
 
@@ -1701,6 +1701,7 @@ export const Keyboard = GObject.registerClass({
 
     _onContentHintsChanged(controller, contentHints) {
         this._contentHints = contentHints;
+        this._syncDictationTarget();
 
         if (this.visible &&
             (contentHints & Clutter.InputContentHintFlags.INHIBIT_OSK) !== 0) {
@@ -1899,9 +1900,11 @@ export const Keyboard = GObject.registerClass({
         if (!this._speechClient)
             return null;
 
-        if (this._purpose === Clutter.InputContentPurpose.PASSWORD ||
-            this._purpose === Clutter.InputContentPurpose.PIN ||
-            (this._contentHints & Clutter.InputContentHintFlags.SENSITIVE_DATA) !== 0)
+        const {purpose} = this._keyboardController;
+        if (purpose === Clutter.InputContentPurpose.PASSWORD ||
+            (this._contentHints &
+             (Clutter.InputContentHintFlags.HIDDEN_TEXT |
+              Clutter.InputContentHintFlags.SENSITIVE_DATA)) !== 0)
             return null;
 
         const source = InputSourceManager.getInputSourceManager().currentSource;
@@ -1912,7 +1915,7 @@ export const Keyboard = GObject.registerClass({
         return this._speechClient.findRecognizer(languages);
     }
 
-    _onSpeechProvidersChanged() {
+    _syncDictationTarget() {
         const target = this._findDictationTarget();
         const id = target ? `${target.busName} ${target.language}` : '';
         if (id !== this._dictationTargetId)
