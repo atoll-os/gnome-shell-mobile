@@ -160,6 +160,9 @@ shell_tests = [
     'name': 'keyboardPopups',
   },
   {
+    'name': 'keyboardSpaceBar',
+  },
+  {
     'name': 'lockTwice',
   },
   {

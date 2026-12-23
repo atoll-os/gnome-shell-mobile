@@ -1945,6 +1945,10 @@ export const Keyboard = GObject.registerClass({
     _addRowKeys(keys, layout, emojiVisible) {
         keys = this._withDictationKey(keys);
 
+        // Without a key of its own, the space bar takes the language menu
+        const spaceHasMenu = keys.some(k => k.action === 'emoji') &&
+            !keys.some(k => k.action === 'languageMenu');
+
         let accumulatedWidth = 0;
         for (let i = 0; i < keys.length; ++i) {
             const key = keys[i];
@@ -1970,9 +1974,11 @@ export const Keyboard = GObject.registerClass({
                 accumulatedWidth = 0;
             }
 
+            const isMenuSpace = spaceHasMenu && commitString === ' ';
+
             const button = new Key({
                 commitString,
-                label: key.label,
+                label: isMenuSpace ? this._getLanguageLabel() : key.label,
                 iconName: key.iconName,
                 keyval: key.keyval,
                 hasAction: !!key.action,
@@ -1993,6 +1999,15 @@ export const Keyboard = GObject.registerClass({
                 });
                 button.connect('long-press', () => {
                     button.translation_y = 0;
+                });
+            }
+
+            if (isMenuSpace) {
+                button.keyButton.accessible_name = commitString;
+                button.keyButton.add_style_class_name('space-key');
+                button.connect('long-press', () => {
+                    this._popupLanguageMenu(button);
+                    this._keyContainerGesture.cancel();
                 });
             }
 
@@ -2113,6 +2128,12 @@ export const Keyboard = GObject.registerClass({
 
             layout.appendKey(button, key.width, key.height, key.leftOffset, key.rightOffset);
         }
+    }
+
+    // Which language the keys are in, if there is more than one
+    _getLanguageLabel() {
+        const {inputSources, currentSource} = InputSourceManager.getInputSourceManager();
+        return Object.keys(inputSources).length > 1 ? currentSource?.displayName : null;
     }
 
     _setLatched(latched) {
