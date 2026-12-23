@@ -142,13 +142,29 @@ $default_key_bg_color: if($variant=='light', darken($key_bg_color, 11%), darken(
   }
 }
 
-// suggestions
-.word-suggestions {
-  @extend %title_4;
-  spacing: 12px;
+// suggestions, and the button for dictation at their end
+.suggestion-strip {
   padding-left: 6px;
   padding-right: 6px;
   padding-bottom: 4px;
+  spacing: 12px;
+
+  .dictation-button {
+    border-radius: $base_border_radius - 2px;
+    min-width: 44px;
+
+    @include button(normal, $c:$default_key_bg_color, $tc:$osd_fg_color);
+    &:hover { @include button(hover, $c:$default_key_bg_color, $tc:$osd_fg_color);}
+    &:active { @include button(active, $c:$default_key_bg_color, $tc:$osd_fg_color);}
+    &:latched { background-color: -st-accent-color; }
+
+    StIcon { icon-size: $medium_icon_size; }
+  }
+}
+
+.word-suggestions {
+  @extend %title_4;
+  spacing: 12px;
 
   // each suggestion
   StButton {

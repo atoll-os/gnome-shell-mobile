@@ -148,6 +148,9 @@ shell_tests = [
     'name': 'keyboardClients',
   },
   {
+    'name': 'keyboardDictation',
+  },
+  {
     'name': 'keyboardFullscreen',
   },
   {

@@ -253,19 +253,20 @@ class Suggestions extends St.BoxLayout {
         super._init({
             style_class: 'word-suggestions',
             orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
         });
 
         this.layout_manager.homogeneous = true;
 
         this._buttons = [];
 
-        const firstButton = new St.Button({x_expand: true, reactive: false});
+        const firstButton = new St.Button({label: '', x_expand: true, reactive: false});
         this._buttons.push(firstButton);
 
-        const secondButton = new St.Button({x_expand: true, reactive: false});
+        const secondButton = new St.Button({label: '', x_expand: true, reactive: false});
         this._buttons.push(secondButton);
 
-        const thirdButton = new St.Button({x_expand: true, reactive: false});
+        const thirdButton = new St.Button({label: '', x_expand: true, reactive: false});
         this._buttons.push(thirdButton);
 
         this._curButton = 0;
@@ -1375,6 +1376,7 @@ export const Keyboard = GObject.registerClass({
         this._modifierKeys = new Map();
 
         this._suggestions = null;
+        this._suggestionsVisible = false;
 
         this._longPressedKeyvals = new Map();
 
@@ -1628,12 +1630,25 @@ export const Keyboard = GObject.registerClass({
         this._dictationTargetId = '';
         this._speechClient = new SpeechRecognizer.SpeechRecognizerClient();
         this._speechClient.connectObject(
-            'providers-changed', () => this._onSpeechProvidersChanged(), this);
+            'providers-changed', () => this._syncDictationTarget(), this);
 
         this._currentPage = null;
 
         this._suggestions = new Suggestions();
-        this.add_child(this._suggestions);
+
+        // On a phone, dictation is here instead of in the narrow bottom row
+        this._dictationButton = new St.Button({
+            style_class: 'dictation-button',
+            icon_name: 'audio-input-microphone-symbolic',
+            accessible_name: _('Dictate'),
+            visible: false,
+        });
+        this._dictationButton.connect('clicked', () => this._toggleDictation());
+
+        this._strip = new St.BoxLayout({style_class: 'suggestion-strip'});
+        this._strip.add_child(this._suggestions);
+        this._strip.add_child(this._dictationButton);
+        this.add_child(this._strip);
 
         this._aspectContainer = new AspectContainer({
             layout_manager: new Clutter.BinLayout(),
@@ -1701,6 +1716,7 @@ export const Keyboard = GObject.registerClass({
 
     _onContentHintsChanged(controller, contentHints) {
         this._contentHints = contentHints;
+        this._syncDictationTarget();
 
         if (this.visible &&
             (contentHints & Clutter.InputContentHintFlags.INHIBIT_OSK) !== 0) {
@@ -1835,7 +1851,7 @@ export const Keyboard = GObject.registerClass({
                 groups.push('url');
             break;
         case Clutter.InputContentPurpose.TERMINAL:
-            this._suggestions.visible = false;
+            this._suggestionsVisible = false;
             // For terminals, we replace the whole list with their extended counterparts
             groups = groups.map(g => `${g}-extended`);
             break;
@@ -1864,6 +1880,7 @@ export const Keyboard = GObject.registerClass({
         this._dictationTargetId = this._dictationTarget
             ? `${this._dictationTarget.busName} ${this._dictationTarget.language}` : '';
         this._dictationKeys = [];
+        this._syncStrip();
         this._modifiers.clear();
         this._modifierKeys.clear();
 
@@ -1899,9 +1916,11 @@ export const Keyboard = GObject.registerClass({
         if (!this._speechClient)
             return null;
 
-        if (this._purpose === Clutter.InputContentPurpose.PASSWORD ||
-            this._purpose === Clutter.InputContentPurpose.PIN ||
-            (this._contentHints & Clutter.InputContentHintFlags.SENSITIVE_DATA) !== 0)
+        const {purpose} = this._keyboardController;
+        if (purpose === Clutter.InputContentPurpose.PASSWORD ||
+            (this._contentHints &
+             (Clutter.InputContentHintFlags.HIDDEN_TEXT |
+              Clutter.InputContentHintFlags.SENSITIVE_DATA)) !== 0)
             return null;
 
         const source = InputSourceManager.getInputSourceManager().currentSource;
@@ -1912,16 +1931,36 @@ export const Keyboard = GObject.registerClass({
         return this._speechClient.findRecognizer(languages);
     }
 
-    _onSpeechProvidersChanged() {
+    _syncDictationTarget() {
         const target = this._findDictationTarget();
         const id = target ? `${target.busName} ${target.language}` : '';
         if (id !== this._dictationTargetId)
             this._updateKeys();
     }
 
+    // The suggestions and, on a phone, the button for dictation
+    _syncStrip() {
+        // Not for text that is no language and gets no suggestions either
+        const {purpose} = this._keyboardController;
+        const hasButton = !!this._dictationTarget &&
+            Main.layoutManager.size_class === SizeClass.XSMALL &&
+            (purpose === Clutter.InputContentPurpose.NORMAL ||
+             purpose === Clutter.InputContentPurpose.ALPHA ||
+             purpose === Clutter.InputContentPurpose.NAME);
+
+        this._dictationButton.visible = hasButton;
+        // Without suggestions they still take their place next to the button
+        this._suggestions.visible = this._suggestionsVisible || hasButton;
+        this._strip.visible = this._suggestions.visible;
+    }
+
     // Puts the dictation key next to the emoji key, taking its width from
     // the space bar, so that no layout file has to change
     _withDictationKey(keys) {
+        // See _syncStrip()
+        if (Main.layoutManager.size_class === SizeClass.XSMALL)
+            return keys;
+
         const emojiIndex = keys.findIndex(k => k.action === 'emoji');
         const spaceIndex = keys.findIndex(k => k.strings?.[0] === ' ');
         if (!this._dictationTarget || emojiIndex < 0 || spaceIndex < 0)
@@ -2184,6 +2223,11 @@ export const Keyboard = GObject.registerClass({
     _setDictationActive(active) {
         for (const key of this._dictationKeys)
             key.setLatched(active);
+
+        if (active)
+            this._dictationButton.add_style_pseudo_class('latched');
+        else
+            this._dictationButton.remove_style_pseudo_class('latched');
     }
 
     _setPreedit(text) {
@@ -2558,14 +2602,15 @@ export const Keyboard = GObject.registerClass({
 
     setSuggestionsVisible(visible) {
         this._suggestionsVisible = visible;
-        this._suggestions.visible = this._suggestionsVisible;
+        this._syncStrip();
     }
 
     addSuggestion(text, callback) {
         if (!this._suggestions)
             return;
         this._suggestions.add(text, callback);
-        this._suggestions.show();
+        this._suggestionsVisible = true;
+        this._syncStrip();
     }
 
     _clearShowIdle() {
