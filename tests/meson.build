@@ -139,6 +139,9 @@ shell_tests = [
     'name': 'windowOpensFromOverview',
   },
   {
+    'name': 'keyboardTerminal',
+  },
+  {
     'name': 'lockTwice',
   },
   {

@@ -1365,7 +1365,7 @@ export const Keyboard = GObject.registerClass({
 
         this._suggestions = null;
 
-        this._longPressedKeyvals = new Set();
+        this._longPressedKeyvals = new Map();
 
         this._focusTracker = new FocusTracker();
         this._focusTracker.connectObject(
@@ -2004,8 +2004,14 @@ export const Keyboard = GObject.registerClass({
                     } else if (key.action === 'delete') {
                         const alien = this._focusWindow?.is_alien();
 
-                        this._keyboardController.toggleDelete(true, alien);
-                        this._keyboardController.toggleDelete(false, alien);
+                        if (this._modifiers.size > 0) {
+                            this._keyboardController.keyvalPress(Clutter.KEY_BackSpace, this._modifiers);
+                            this._keyboardController.keyvalRelease(Clutter.KEY_BackSpace, this._modifiers);
+                            this._disableAllModifiers();
+                        } else {
+                            this._keyboardController.toggleDelete(true, alien);
+                            this._keyboardController.toggleDelete(false, alien);
+                        }
                         this._updateLevelFromHints(true);
                     }
                 });
@@ -2023,25 +2029,20 @@ export const Keyboard = GObject.registerClass({
                 }
             } else if (key.keyval) {
                 button.connect('long-press', _actor => {
-                    this._keyboardController.keyvalPress(key.keyval);
-                    this._longPressedKeyvals.add(key.keyval);
+                    this._longPressedKeyvals.set(key.keyval, new Set(this._modifiers));
+                    this._keyboardController.keyvalPress(key.keyval, this._modifiers);
                 });
                 button.connect('released', _actor => {
-                    if (this._longPressedKeyvals.has(key.keyval)) {
-                        this._keyboardController.keyvalRelease(key.keyval);
-                        this._longPressedKeyvals.delete(key.keyval);
+                    if (this._releaseLongPressedKeyval(key.keyval))
                         return;
-                    }
 
-                    this._keyboardController.keyvalPress(key.keyval);
-                    this._keyboardController.keyvalRelease(key.keyval);
+                    this._keyboardController.keyvalPress(key.keyval, this._modifiers);
+                    this._keyboardController.keyvalRelease(key.keyval, this._modifiers);
+                    this._disableAllModifiers();
                     this._updateLevelFromHints(true);
                 });
                 button.connect('cancelled', _actor => {
-                    if (this._longPressedKeyvals.has(key.keyval)) {
-                        this._keyboardController.keyvalRelease(key.keyval);
-                        this._longPressedKeyvals.delete(key.keyval);
-                    }
+                    this._releaseLongPressedKeyval(key.keyval);
                 });
             } else {
                 button.connect('commit', (_actor, str) => {
@@ -2102,6 +2103,17 @@ export const Keyboard = GObject.registerClass({
     _toggleModifier(keyval) {
         const isActive = this._modifiers.has(keyval);
         this._setModifierEnabled(keyval, !isActive);
+    }
+
+    _releaseLongPressedKeyval(keyval) {
+        const modifiers = this._longPressedKeyvals.get(keyval);
+        if (!modifiers)
+            return false;
+
+        this._keyboardController.keyvalRelease(keyval, modifiers);
+        this._longPressedKeyvals.delete(keyval);
+        this._disableAllModifiers();
+        return true;
     }
 
     _disableAllModifiers() {
@@ -2754,14 +2766,20 @@ class KeyboardController extends Signals.EventEmitter {
         Main.inputMethod.update();
     }
 
-    keyvalPress(keyval) {
+    keyvalPress(keyval, modifiers = null) {
+        if (modifiers)
+            this._forwardModifiers(modifiers, Clutter.EventType.KEY_PRESS);
+
         this._virtualDevice.notify_keyval(Clutter.get_current_event_time() * 1000,
             keyval, Clutter.KeyState.PRESSED);
     }
 
-    keyvalRelease(keyval) {
+    keyvalRelease(keyval, modifiers = null) {
         this._virtualDevice.notify_keyval(Clutter.get_current_event_time() * 1000,
             keyval, Clutter.KeyState.RELEASED);
+
+        if (modifiers)
+            this._forwardModifiers(modifiers, Clutter.EventType.KEY_RELEASE);
     }
 
     _previousWordPosition(text, cursor) {
