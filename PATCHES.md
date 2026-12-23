@@ -63,6 +63,9 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | osk-layouts: Widen the phones' space bar | Atoll | carried |
 | keyboard: Put the language menu on the space bar | Atoll | carried |
 | tests: Check the space bar on a phone | Atoll | carried |
+| keyboard: Offer dictation again | Atoll | carried |
+| keyboard: Move dictation to the suggestions | Atoll | carried |
+| tests: Check where dictation is offered | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
