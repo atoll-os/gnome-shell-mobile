@@ -38,6 +38,11 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | watchdog: Tell systemd that the main loop runs | Atoll | carried |
 | screenShield: End a hanging shell sooner during a call | Atoll | carried; needs `PhoneCalls` of the commit above |
 | screenShield: Show what rings on the lock screen | Atoll | carried; needs Atoll's Clocks, whose window for what rings has an app id of its own |
+| keyboard: Send held modifiers with keyval keys too | Atoll | carried |
+| osk-layouts: Add an Esc key to the terminal row | Atoll | carried |
+| osk-layouts: Give the terminal row the height of the others | Atoll | carried |
+| osk-layouts: Put / - \| ~ on a long press in terminals | Atoll | carried |
+| tests: Check the terminal layout's keys | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
