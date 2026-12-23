@@ -149,6 +149,7 @@ libshell_private_headers = [
   'shell-app-cache-private.h',
   'shell-app-system-private.h',
   'shell-global-private.h',
+  'shell-watchdog-private.h',
   'shell-wm-private.h'
 ]
 
@@ -183,6 +184,7 @@ libshell_sources = [
   'shell-stack.c',
   'shell-time-change-source.c',
   'shell-util.c',
+  'shell-watchdog.c',
   'shell-window-preview.c',
   'shell-window-preview-layout.c',
   'shell-window-tracker.c',

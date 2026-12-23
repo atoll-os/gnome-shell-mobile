@@ -19,6 +19,7 @@
 #include "shell-app-cache-private.h"
 #include "shell-global.h"
 #include "shell-util.h"
+#include "shell-watchdog-private.h"
 #include <glib/gi18n-lib.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <meta/meta-context.h>
@@ -796,6 +797,8 @@ shell_util_systemd_unit_exists_finish (GAsyncResult  *res,
 void
 shell_util_sd_notify (void)
 {
+  _shell_watchdog_init ();
+
   /* We only use NOTIFY_SOCKET exactly once; unset it so it doesn't remain in
    * our environment. */
   sd_notify (1, "READY=1");

@@ -569,6 +569,8 @@ export class ScreenShield extends Signals.EventEmitter {
     }
 
     _prepareForSleep(loginManager, aboutToSuspend) {
+        Shell.util_set_watchdog_sleeping(aboutToSuspend);
+
         if (aboutToSuspend) {
             this._dialog?.cancel();
             if (!this._settings.get_boolean(LOCK_ENABLED_KEY) || this._isLocked)
