@@ -25,6 +25,13 @@ export const KEYBOARD_ANIMATION_TIME = 150;
 // Room left between the text cursor and the keyboard in a fullscreen window
 const FULLSCREEN_CURSOR_MARGIN = 12;
 
+// How long to wait for a client to draw itself in the size the keyboard leaves
+// it, or in the full one
+const WINDOW_RESIZE_TIMEOUT = 400;
+
+// The same when it has the size already and only was to have another in between
+const WINDOW_SAME_SIZE_TIMEOUT = 100;
+
 const A11Y_APPLICATIONS_SCHEMA = 'org.gnome.desktop.a11y.applications';
 const SHOW_KEYBOARD = 'screen-keyboard-enabled';
 const EMOJI_PAGE_SEPARATION = 32;
@@ -1382,19 +1389,20 @@ export const Keyboard = GObject.registerClass({
             },
             this);
 
-        this._windowMovedId = this._focusTracker.connect('window-maximize-changed', () => {
-            if (this._focusWindow && this._focusWindow.maximized_vertically) {
-                if (this._keyboardVisible && !Main.overview.visible)
-                    this._animateWindow(this._focusWindow, true);
-            }
-        });
-
+        this._fitted = null;
         this._focusTracker.connectObject(
-            'window-fullscreen-changed', () => this._syncFullscreenShift(), this);
+            'window-maximize-changed', () => this._fitFocusWindow(),
+            'window-fullscreen-changed', () => {
+                this._syncFullscreenShift();
+                this._fitFocusWindow();
+            }, this);
         Main.inputMethod.connectObject(
             'cursor-location-changed', (_method, rect) => this._onCursorLocationChanged(rect), this);
         this._shiftedWindow = null;
         this._fullscreenShift = 0;
+        this._shiftAdjustment = new St.Adjustment({actor: this, lower: 0, upper: 100000});
+        this._shiftAdjustment.connect('notify::value', () => this._followKeyboard());
+        this._popoverShift = 0;
         this._cursor = null;
 
         this._showIdleId = 0;
@@ -1412,8 +1420,8 @@ export const Keyboard = GObject.registerClass({
 
         this._setupKeyboard();
 
-        this.opacity = 0;
         this.translation_y = this.get_preferred_height(-1)[1];
+        this.connect('notify::translation-y', () => this._followKeyboard());
         this._keyboardHeightNotifyId = this.connect('notify::allocation', () => {
             const monitor = Main.layoutManager.keyboardMonitor;
             const x = monitor.x;
@@ -1421,6 +1429,7 @@ export const Keyboard = GObject.registerClass({
 
             Main.inputMethod.set_input_rect(x, Math.floor(y), Math.ceil(this.allocation.get_width()), Math.ceil(this.allocation.get_height()));
             this._syncFullscreenShift();
+            this._followKeyboard();
 
             if (this.mapped)
                 return;
@@ -1469,6 +1478,8 @@ export const Keyboard = GObject.registerClass({
 
         this._panBeginY = y;
         this._panCurY = y;
+        this._panPulled = this.translation_y;
+        this._panBehind = 0;
     }
 
     _panUpdate(gesture) {
@@ -1480,49 +1491,51 @@ export const Keyboard = GObject.registerClass({
             return;
         }
         this._panCurY += deltaY;
+        this._panPulled = Math.max(0, this._panPulled + deltaY);
 
-        let newTranslation = this.translation_y + deltaY;
-        if (newTranslation < 0)
-            newTranslation = 0;
-
-        if (newTranslation !== 0) {
-            if (this._focusWindow)
-                this._animateWindow(this._focusWindow, false);
-            this._setFullscreenShift(null, 0);
+        // The window has to be there in full before the keyboard uncovers what
+        // is behind it. The keyboard then catches up with the finger, no jump.
+        if (this._panPulled > 0 && this._fitted?.fits) {
+            this._unfitWindow(() => {
+                this._panBehind = this._panPulled;
+            });
         }
+        if (this._fitted?.onReady)
+            return;
 
-        if (newTranslation !== 0 && this._focusPopovers.size > 0)
-            this._animatePopovers(false);
-
-        this.translation_y = newTranslation;
+        this._panBehind = Math.max(0, this._panBehind - Math.abs(deltaY));
+        this.translation_y = Math.max(0, this._panPulled - this._panBehind);
     }
 
     _panEnd(gesture) {
         const velocityY = gesture.get_velocity().get_y();
+        const speed = Math.abs(velocityY) || 0.001;
         const panHeight = this.get_transformed_extents().size.height;
 
-        const remainingHeight = panHeight - this.translation_y;
+        // Where the finger left it counts, the keyboard may be behind
+        const pulledDown = this._panPulled > panHeight / 2 && velocityY >= 0;
 
-        if (this._panCurY >= this._keyboardBeginY && (velocityY > 0.9 || (remainingHeight < panHeight / 2 && velocityY >= 0))) {
-            this.ease({
-                translation_y: panHeight,
-                duration: Math.clamp(remainingHeight / Math.abs(velocityY), 160, 450),
-                mode: Clutter.AnimationMode.EASE_OUT_BACK,
-                onStopped: () => this.close(),
-            });
+        if (this._panCurY >= this._keyboardBeginY && (velocityY > 0.9 || pulledDown)) {
+            const slideOut = () => {
+                this.ease({
+                    translation_y: panHeight,
+                    duration: Math.clamp((panHeight - this.translation_y) / speed, 160, 450),
+                    mode: Clutter.AnimationMode.EASE_OUT_BACK,
+                    onStopped: () => this.close(),
+                });
+            };
+
+            if (this._fitted?.onReady)
+                this._fitted.onReady = slideOut;
+            else
+                slideOut();
         } else {
             this.ease({
                 translation_y: 0,
-                duration: Math.clamp((panHeight - remainingHeight) / Math.abs(velocityY), 100, 250),
+                duration: Math.clamp(this.translation_y / speed, 100, 250),
                 mode: Clutter.AnimationMode.EASE_OUT_EXPO,
+                onComplete: () => this._animateShowComplete(),
             });
-
-            if (this._focusWindow)
-                this._animateWindow(this._focusWindow, true);
-            this._syncFullscreenShift();
-
-            if (this._focusPopovers.size > 0)
-                this._animatePopovers(true);
         }
     }
 
@@ -1550,30 +1563,14 @@ export const Keyboard = GObject.registerClass({
     _onFocusPopoverRemoved(focusTracker, popover) {
         this._focusPopovers.delete(popover);
 
-        if (popover.__trackedByOSK) {
-            const windowActor = popover.get_compositor_private();
-
-            if (popover.hasOwnProperty('__origTranslationY')) {
-                windowActor.translation_y = popover.__origTranslationY;
-                delete popover.__origTranslationY;
-            }
-
-            delete popover.__trackedByOSK;
-
-            windowActor.disconnect(popover.__notifyAllocationId);
-            delete popover.__notifyAllocationId;
-        }
+        this._releasePopover(popover);
 
         if (this._keyboardVisible && !Main.overview.visible)
             this._animatePopovers(true);
     }
 
     _onDestroy() {
-        if (this._windowMovedId) {
-            this._focusTracker.disconnect(this._windowMovedId);
-            delete this._windowMovedId;
-        }
-
+        this._releaseWindow();
         this._setFullscreenShift(null, 0);
         Main.inputMethod.disconnectObject(this);
 
@@ -2405,20 +2402,28 @@ export const Keyboard = GObject.registerClass({
     _animateShow() {
         global.compositor.disable_unredirect();
 
+        // Never laid out yet: start from under the screen's edge nonetheless
+        if (!this.has_allocation()) {
+            this.translation_y =
+                this.get_preferred_height(Main.layoutManager.keyboardMonitor.width)[1];
+        }
+
         Main.layoutManager.keyboardBox.show();
         this._keyboardVisible = true;
 
-        if (this._focusWindow && !Main.overview.visible)
-            this._animateWindow(this._focusWindow, true);
-        this._syncFullscreenShift();
+        // A close that still waits for the window is off
+        if (this._fitted)
+            this._fitted.onReady = null;
 
-        if (this._focusPopovers.size > 0 && !Main.overview.visible)
-            this._animatePopovers(true);
+        this._followStart();
+
+        const duration = this._getAnimationTime();
+        if (duration === 0)
+            this._fitWindow(true);
 
         this.ease({
             translation_y: 0,
-            opacity: 255,
-            duration: KEYBOARD_ANIMATION_TIME,
+            duration,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onComplete: () => {
                 this._animateShowComplete();
@@ -2429,41 +2434,51 @@ export const Keyboard = GObject.registerClass({
     }
 
     _animateShowComplete() {
+        this._fitWindow();
+        this._fitFocusWindow();
+    }
+
+    _getAnimationTime() {
+        const {enableAnimations, reducedMotion} = St.Settings.get();
+        return enableAnimations && reducedMotion !== St.ReducedMotion.REDUCE
+            ? KEYBOARD_ANIMATION_TIME : 0;
     }
 
     _animateHide() {
-        if (this._focusWindow)
-            this._animateWindow(this._focusWindow, false);
-        this._setFullscreenShift(null, 0);
+        this._keyboardVisible = false;
 
-        if (this._focusPopovers.size > 0)
-            this._animatePopovers(false);
-
-        this.ease({
-            translation_y: this.height,
-            opacity: 0,
-            duration: KEYBOARD_ANIMATION_TIME,
-            mode: Clutter.AnimationMode.EASE_IN_QUAD,
-            onComplete: () => {
-                this._animateHideComplete();
-            },
+        // Hold the keyboard until the window can be seen in full behind it
+        this._unfitWindow(() => {
+            this.ease({
+                translation_y: this.height,
+                duration: this._getAnimationTime(),
+                mode: Clutter.AnimationMode.EASE_IN_QUAD,
+                onComplete: () => {
+                    this._animateHideComplete();
+                },
+            });
         });
 
-        this._keyboardVisible = false;
         this.emit('visibility-changed');
     }
 
     _animateHideComplete() {
+        this._releaseWindow();
+        this._setFullscreenShift(null, 0);
+        this._animatePopovers(false);
+
         Main.layoutManager.keyboardBox.hide();
         global.compositor.enable_unredirect();
     }
 
     gestureProgress(delta) {
-        this._gestureInProgress = true;
-        Main.layoutManager.keyboardBox.show();
+        if (!this._gestureInProgress) {
+            this._gestureInProgress = true;
+            Main.layoutManager.keyboardBox.show();
+            this._followStart();
+        }
         const progress = Math.min(delta, this.height) / this.height;
         this.translation_y = this.height * (1 - progress);
-        this.opacity = 255 * progress;
     }
 
     gestureActivate() {
@@ -2501,77 +2516,296 @@ export const Keyboard = GObject.registerClass({
         this._showIdleId = 0;
     }
 
+    // The window, its popovers and the keyboard move as one: everything here
+    // follows the keyboard's own translation, whether that is animated or under
+    // a finger. A maximized window is only moved then, never resized, so that its
+    // client does not have to keep up. Once the keyboard is at rest the window is
+    // fitted above it, and in the frame that shows the new size the translation
+    // goes: the bottom edge stays where it is and the header comes back.
+    _followStart() {
+        if (Main.overview.visible)
+            return;
+
+        this._animateWindow(this._focusWindow, true);
+        this._syncFullscreenShift();
+        this._animatePopovers(true);
+        this._followKeyboard();
+    }
+
+    _followKeyboard() {
+        const height = this.allocation.get_height();
+        if (!(height > 0))
+            return;
+
+        const shown = Math.clamp(1 - this.translation_y / height, 0, 1);
+
+        const fitted = this._fitted;
+        if (fitted && fitted.window !== this._shiftedWindow && !fitted.window.is_fullscreen()) {
+            const monitor = Main.layoutManager.keyboardMonitor;
+            const top = monitor.y + monitor.height - height * shown;
+            const bottom = Math.min(fitted.bottom, monitor.y + monitor.height);
+            fitted.actor.translation_y = fitted.still ? 0 : Math.min(0, top - bottom);
+        }
+
+        const shift = this._shiftAdjustment.value;
+        const shiftedActor = this._shiftedWindow?.get_compositor_private();
+        if (shiftedActor)
+            shiftedActor.translation_y = -shift * shown;
+
+        for (const popover of this._focusPopovers) {
+            const actor = popover.get_compositor_private();
+            if (popover.__trackedByOSK && actor)
+                actor.translation_y = -Math.max(shift, this._popoverShift) * shown;
+        }
+    }
+
+    // Take a window along with the keyboard, or put it back where it was. The
+    // shell's extensions wrap this to leave a window out.
     _animateWindow(window, show) {
-        if (this._windowMovedId) {
-            this._focusTracker.disconnect(this._windowMovedId);
-            delete this._windowMovedId;
+        if (!show) {
+            if (this._fitted?.window === window)
+                this._releaseWindow();
+            return;
         }
 
-        if (show && window.maximized_vertically && !window.__keyboardMoved && !window.is_alien()) {
-            // Fit the window, full width, from the top of the work area down to the keyboard's own top: not to the
-            // work area less the bottom panel, which on vibeos reserves no strut and sits under the keys.
-            // Mutter unmaximizes only once the client acks it, and the ack restores the window's floating rect,
-            // centred in the work area, after any move: so fit again whenever the window moves or resizes, or the
-            // keyboard does (a layout with another row), while the keyboard is up. Not from inside those signals:
-            // mutter is still applying the client's state there and loses a move made from them, so the fit waits
-            // for the frame.
-            const fit = () => {
-                const rect = window.get_frame_rect();
-                const area = window.get_work_area_current_monitor();
-                const monitor = Main.layoutManager.keyboardMonitor;
-                const top = monitor.y + monitor.height - this.allocation.get_height();
-                const height = Math.min(area.y + area.height, top) - area.y;
-                if (rect.x !== area.x || rect.y !== area.y || rect.width !== area.width || rect.height !== height)
-                    window.move_resize_frame(false, area.x, area.y, area.width, height);
-            };
-            const laters = global.compositor.get_laters();
-            let later = 0;
-            const fitLater = () => {
-                later ||= laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
-                    later = 0;
-                    fit();
-                    return GLib.SOURCE_REMOVE;
-                });
-            };
-            const allocationId = this.connect('notify::allocation', fitLater);
-            const ids = [
-                window.connect('position-changed', fitLater),
-                window.connect('size-changed', fitLater),
-                window.connect('unmanaging', () => {
-                    window.__keyboardUnfit();
-                    delete window.__keyboardMoved;
-                }),
-            ];
-            window.__keyboardUnfit = () => {
-                if (later)
-                    laters.remove(later);
-                later = 0;
-                ids.forEach(id => window.disconnect(id));
-                this.disconnect(allocationId);
-                delete window.__keyboardUnfit;
-            };
+        this._trackWindow(window);
+        if (this._keyboardVisible && this.translation_y === 0)
+            this._fitWindow(true);
+    }
 
-            // Only the vertical maximize goes: the window stays maximized
-            // horizontally and so tiled at both sides, and its client draws no
-            // rounded corners and no shadow over the keys
-            window.set_unmaximize_flags(Meta.MaximizeFlags.VERTICAL);
-            fit();
+    _trackWindow(window) {
+        if (this._fitted?.window === window)
+            return;
 
-            window.__keyboardMoved = true;
-        } else if (!show && window.__keyboardMoved) {
-            window.__keyboardUnfit();
+        this._releaseWindow();
 
-            // Back to the flags it had: maximize() would also maximize a window
-            // horizontally that was not
+        const actor = window?.get_compositor_private();
+        if (!actor || !window.maximized_vertically || window.is_fullscreen() || window.is_alien())
+            return;
+
+        const rect = window.get_frame_rect();
+        window.__keyboardMoved = true;
+        this._fitted = {
+            window,
+            actor,
+            // whether the window is to be fitted, or full
+            fits: false,
+            // the bottom edge of what is on the screen
+            bottom: rect.y + rect.height,
+            // the heights asked for that the client did not draw yet
+            pending: [],
+            // the height it was asked for in vain
+            refused: null,
+            still: false,
+            onReady: null,
+            timeoutId: 0,
+            laterId: 0,
+        };
+
+        window.connectObject(
+            'position-changed', () => this._onFittedChanged(),
+            'size-changed', () => this._onFittedChanged(),
+            'unmanaging', () => this._releaseWindow(true),
+            this);
+        this.connectObject('notify::allocation', () => this._fitLater(), actor);
+    }
+
+    // Let go of the window, in full size and in its place, or as it is if it
+    // goes away
+    _releaseWindow(unmanaging = false) {
+        const fitted = this._fitted;
+        if (!fitted)
+            return;
+
+        const {window, actor} = fitted;
+
+        this._setPending(null);
+        if (fitted.laterId)
+            global.compositor.get_laters().remove(fitted.laterId);
+        window.disconnectObject(this);
+        this.disconnectObject(actor);
+        this._fitted = null;
+        delete window.__keyboardMoved;
+
+        if (this._shiftedWindow === window && fitted.refused !== null)
+            this._setFullscreenShift(null, 0);
+
+        if (!unmanaging) {
+            actor.translation_y = 0;
+            if (fitted.fits)
+                this._setMaximizedVertically(window, actor, true);
+        }
+        fitted.onReady?.();
+    }
+
+    // For a window that comes when the keyboard is there already
+    _fitFocusWindow() {
+        if (!this._keyboardVisible || Main.overview.visible || this._fitted ||
+            this.translation_y !== 0)
+            return;
+
+        this._animateWindow(this._focusWindow, true);
+    }
+
+    _setMaximizedVertically(window, actor, maximized) {
+        if (window.maximized_vertically === maximized)
+            return;
+
+        // Only the vertical maximize goes: the window stays maximized
+        // horizontally and so tiled at both sides, and its client draws no
+        // rounded corners and no shadow over the keys. And back to the flags it
+        // had: maximize() would also maximize a window horizontally that was not
+        if (!Main.wm.workspaceTracker.singleWindowWorkspaces)
+            Main.wm.skipNextEffect(actor);
+        if (maximized)
             window.set_maximize_flags(Meta.MaximizeFlags.VERTICAL);
-            delete window.__keyboardMoved;
+        else
+            window.set_unmaximize_flags(Meta.MaximizeFlags.VERTICAL);
+    }
+
+    // Fit the window, full width, from the top of the work area down to the keyboard's own top: not to the
+    // work area less the bottom panel, which on vibeos reserves no strut and sits under the keys.
+    // Mutter unmaximizes only once the client acks it, and the ack restores the window's floating rect,
+    // centred in the work area, after any move: so this comes again whenever the window moves or resizes, or the
+    // keyboard does (a layout with another row), while the keyboard is up.
+    _fitWindow(still = false) {
+        const fitted = this._fitted;
+        if (!fitted || fitted.window.is_fullscreen())
+            return;
+
+        const {window, actor} = fitted;
+        const area = window.get_work_area_current_monitor();
+        const monitor = Main.layoutManager.keyboardMonitor;
+        const top = monitor.y + monitor.height - this.allocation.get_height();
+        const height = Math.floor(Math.min(area.y + area.height, top) - area.y);
+        const rect = window.get_frame_rect();
+
+        // Asked for in vain before: do not hold its picture back again. Mutter is
+        // still asked below, should the window have changed.
+        if (fitted.refused !== null && fitted.refused !== height) {
+            fitted.refused = null;
+            this._syncFullscreenShift();
+        }
+        const waits = fitted.refused === null;
+
+        if (!fitted.fits) {
+            fitted.fits = true;
+            fitted.onReady = null;
+            fitted.still = still;
+            if ((waits && rect.height !== height) || fitted.pending.length > 0)
+                this._setPending(height);
+            this._setMaximizedVertically(window, actor, false);
+        } else if (waits && rect.height !== height) {
+            this._setPending(height);
         }
 
-        this._windowMovedId = this._focusTracker.connect('window-maximize-changed', () => {
-            if (this._focusWindow && this._focusWindow.maximized_vertically) {
-                if (this._keyboardVisible && !Main.overview.visible)
-                    this._animateWindow(this._focusWindow, true);
-            }
+        if (rect.x !== area.x || rect.y !== area.y || rect.width !== area.width || rect.height !== height)
+            window.move_resize_frame(false, area.x, area.y, area.width, height);
+    }
+
+    // Give the window its full size back, and call onReady once that can be seen
+    _unfitWindow(onReady) {
+        const fitted = this._fitted;
+        if (!fitted) {
+            onReady();
+            return;
+        }
+
+        const {window, actor} = fitted;
+        const area = window.get_work_area_current_monitor();
+        const isFull = fitted.bottom >= area.y + area.height;
+
+        if (fitted.fits) {
+            fitted.fits = false;
+            if (window.get_frame_rect().height !== area.height || fitted.pending.length > 0)
+                this._setPending(area.height);
+            this._setMaximizedVertically(window, actor, true);
+        }
+
+        if (isFull || Main.overview.visible || fitted.pending.length === 0) {
+            fitted.onReady = null;
+            onReady();
+        } else {
+            fitted.onReady = onReady;
+        }
+    }
+
+    // As long as the client did not draw the size it was asked for, its last
+    // picture stays on the screen: mutter may give it a floating size in between.
+    _setPending(height) {
+        const fitted = this._fitted;
+
+        if (height === null) {
+            if (fitted.timeoutId)
+                GLib.source_remove(fitted.timeoutId);
+            fitted.timeoutId = 0;
+            if (fitted.pending.length > 0)
+                fitted.actor.thaw();
+            fitted.pending = [];
+            return;
+        }
+
+        if (fitted.pending.at(-1) === height)
+            return;
+
+        if (fitted.pending.length === 0)
+            fitted.actor.freeze();
+        fitted.pending.push(height);
+
+        if (fitted.timeoutId)
+            GLib.source_remove(fitted.timeoutId);
+        const timeout = fitted.window.get_frame_rect().height === height
+            ? WINDOW_SAME_SIZE_TIMEOUT : WINDOW_RESIZE_TIMEOUT;
+        fitted.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeout, () => {
+            fitted.timeoutId = 0;
+            this._setPending(null);
+            if (fitted.fits && fitted.window.get_frame_rect().height !== height)
+                fitted.refused = height;
+            this._onFittedChanged();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _onFittedChanged() {
+        const fitted = this._fitted;
+        const rect = fitted.window.get_frame_rect();
+
+        const drawn = fitted.pending.indexOf(rect.height);
+        if (drawn >= 0 && drawn === fitted.pending.length - 1)
+            this._setPending(null);
+        else if (drawn >= 0)
+            fitted.pending.splice(0, drawn + 1);
+
+        if (fitted.pending.length === 0) {
+            fitted.bottom = rect.y + rect.height;
+            fitted.still = false;
+
+            // It is that small after all, only late
+            if (fitted.fits && rect.height === fitted.refused)
+                fitted.refused = null;
+            this._syncFullscreenShift();
+
+            const {onReady} = fitted;
+            fitted.onReady = null;
+            onReady?.();
+        }
+
+        this._followKeyboard();
+        this._fitLater();
+    }
+
+    // Not from inside the window's signals: mutter is still applying the client's
+    // state there and loses a move made from them, so this waits for the frame
+    _fitLater() {
+        const fitted = this._fitted;
+        if (!fitted?.fits)
+            return;
+
+        fitted.laterId ||= global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            fitted.laterId = 0;
+            if (fitted.fits)
+                this._fitWindow();
+            return GLib.SOURCE_REMOVE;
         });
     }
 
@@ -2582,11 +2816,25 @@ export const Keyboard = GObject.registerClass({
     // where it is.
     _syncFullscreenShift() {
         const window = this._focusWindow;
-        if (!this._keyboardVisible || Main.overview.visible || Main.modalCount > 0 ||
-            !window?.is_fullscreen() ||
-            window.get_monitor() !== Main.layoutManager.keyboardMonitor.index ||
-            !this._cursor || this._cursor.focus !== Main.inputMethod.currentFocus) {
+
+        // On its way out the keyboard takes the shift along
+        if (this._shiftedWindow && this._shiftedWindow === window &&
+            !this._keyboardVisible && !this._gestureInProgress)
+            return;
+
+        // Neither does a window fit that cannot be as small as the keyboard wants
+        const tooHigh = !window?.is_fullscreen() &&
+            this._fitted?.window === window && this._fitted.refused !== null;
+
+        if ((!this._keyboardVisible && !this._gestureInProgress) || Main.overview.visible || Main.modalCount > 0 ||
+            !(window?.is_fullscreen() || tooHigh) ||
+            window.get_monitor() !== Main.layoutManager.keyboardMonitor.index) {
             this._setFullscreenShift(null, 0);
+            return;
+        }
+
+        if (!this._cursor || this._cursor.focus !== Main.inputMethod.currentFocus) {
+            this._setFullscreenShift(window, 0);
             return;
         }
 
@@ -2596,6 +2844,7 @@ export const Keyboard = GObject.registerClass({
 
         const monitor = Main.layoutManager.keyboardMonitor;
         const top = monitor.y + monitor.height - height;
+        const highest = tooHigh ? window.get_work_area_current_monitor().y : monitor.y;
         const {y1, y2} = this._cursor;
 
         // Stay while the cursor can be seen, so that a cursor going up and down
@@ -2603,39 +2852,42 @@ export const Keyboard = GObject.registerClass({
         let shift = this._fullscreenShift;
         if (y2 + FULLSCREEN_CURSOR_MARGIN - shift > top)
             shift = y2 + FULLSCREEN_CURSOR_MARGIN - top;
-        else if (y1 - FULLSCREEN_CURSOR_MARGIN - shift < monitor.y)
-            shift = y1 - FULLSCREEN_CURSOR_MARGIN - monitor.y;
+        else if (y1 - FULLSCREEN_CURSOR_MARGIN - shift < highest)
+            shift = y1 - FULLSCREEN_CURSOR_MARGIN - highest;
 
-        this._setFullscreenShift(window, Math.clamp(Math.ceil(shift), 0, Math.ceil(height)));
+        // No further than to the window's own bottom edge
+        const furthest = tooHigh ? Math.max(0, this._fitted.bottom - top) : height;
+        this._setFullscreenShift(window, Math.clamp(Math.ceil(shift), 0, Math.ceil(furthest)));
     }
 
     _setFullscreenShift(window, shift) {
-        if (shift === 0)
-            window = null;
-
         if (this._shiftedWindow !== window) {
             const oldActor = this._shiftedWindow?.get_compositor_private();
-            if (oldActor)
-                oldActor.translation_y = 0;
-            this._shiftedWindow?.disconnectObject(this);
+            this._shiftedWindow?.disconnectObject(this._shiftAdjustment);
 
             this._shiftedWindow = window;
+            this._shiftAdjustment.remove_transition('value');
+            if (oldActor)
+                oldActor.translation_y = 0;
             window?.connectObject('unmanaging',
-                () => this._setFullscreenShift(null, 0), this);
+                () => this._setFullscreenShift(null, 0), this._shiftAdjustment);
+
+            // Go on from where the window is
+            const shown = 1 - this.translation_y / this.allocation.get_height();
+            const actor = window?.get_compositor_private();
+            this._fullscreenShift = actor && shown > 0 ? -actor.translation_y / shown : shift;
+            this._shiftAdjustment.value = this._fullscreenShift;
         }
 
-        const actor = window?.get_compositor_private();
-        if (actor)
-            actor.translation_y = -shift;
-
-        if (this._fullscreenShift === shift)
-            return;
+        if (this._fullscreenShift !== shift) {
+            this._shiftAdjustment.ease(shift, {
+                duration: this._getAnimationTime(),
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        }
 
         this._fullscreenShift = shift;
-
-        // Menus of the window go with it
-        if (this._keyboardVisible && this._focusPopovers.size > 0 && !Main.overview.visible)
-            this._animatePopovers(true);
+        this._followKeyboard();
     }
 
     _onCursorLocationChanged(rect) {
@@ -2654,72 +2906,58 @@ export const Keyboard = GObject.registerClass({
         if (this._focusWindow === window)
             return;
 
-        if (this._focusWindow)
-            this._animateWindow(this._focusWindow, false);
-
+        this._releaseWindow();
         this._focusWindow = window;
-
-        if (this._focusWindow && this._keyboardVisible && !Main.overview.visible)
-            this._animateWindow(this._focusWindow, true);
         this._syncFullscreenShift();
+        this._fitFocusWindow();
     }
 
+    // How far the popovers have to go up for the keyboard not to cover them
     _animatePopovers(show) {
+        if (!show) {
+            for (const popover of this._focusPopovers)
+                this._releasePopover(popover);
+            this._popoverShift = 0;
+            return;
+        }
+
         const workArea = Main.layoutManager.getWorkAreaForMonitor(
             Main.layoutManager.keyboardMonitor.index);
+        const keyboardY1 = (workArea.y + workArea.height) - (this.allocation.get_height() - (this._bottomPanelBox?.allocation.get_height() ?? 0));
 
-        if (show) {
-            const keyboardY1 = (workArea.y + workArea.height) - (this.allocation.get_height() - (this._bottomPanelBox?.allocation.get_height() ?? 0));
-
-            let highestOverlap = this._fullscreenShift;
-            for (const popover of this._focusPopovers.keys()) {
-                const windowActor = popover.get_compositor_private();
-                if (!popover.__trackedByOSK) {
-                    popover.__trackedByOSK = true;
-                    popover.__notifyAllocationId = windowActor.connect('notify::allocation',
-                        () => this._animatePopovers(true));
-                }
-
-                if (!windowActor.has_allocation())
-                    continue;
-
-                const popoverOverlap = (windowActor.y + windowActor.height) - keyboardY1;
-                highestOverlap = Math.max(highestOverlap, popoverOverlap);
+        this._popoverShift = 0;
+        for (const popover of this._focusPopovers) {
+            const windowActor = popover.get_compositor_private();
+            if (!popover.__trackedByOSK) {
+                popover.__trackedByOSK = true;
+                popover.__origTranslationY = windowActor.translation_y;
+                popover.__notifyAllocationId = windowActor.connect('notify::allocation',
+                    () => this._animatePopovers(true));
             }
 
-            for (const popover of this._focusPopovers.keys()) {
-                const windowActor = popover.get_compositor_private();
+            if (!windowActor.has_allocation())
+                continue;
 
-                if (!popover.hasOwnProperty('__origTranslationY'))
-                    popover.__origTranslationY = windowActor.translation_y;
-
-                windowActor.translation_y = -highestOverlap;
-            }
-        } else {
-            for (const popover of this._focusPopovers.keys()) {
-                if (popover.__trackedByOSK) {
-                    const windowActor = popover.get_compositor_private();
-
-                    if (popover.hasOwnProperty('__origTranslationY')) {
-                        windowActor.translation_y = popover.__origTranslationY;
-                        delete popover.__origTranslationY;
-                    }
-
-                    delete popover.__trackedByOSK;
-
-                    windowActor.disconnect(popover.__notifyAllocationId);
-                    delete popover.__notifyAllocationId;
-                }
-            }
+            const popoverOverlap = (windowActor.y + windowActor.height) - keyboardY1;
+            this._popoverShift = Math.max(this._popoverShift, popoverOverlap);
         }
 
-        if (show && !this._notifyAllocationPopoverId) {
-            this._notifyAllocationPopoverId = this.connect('notify::allocation',
-                () => this._animatePopovers(true));
-        } else if (!show && this._notifyAllocationPopoverId) {
-            this.disconnect(this._notifyAllocationPopoverId);
-            delete this._notifyAllocationPopoverId;
-        }
+        this._notifyAllocationPopoverId ||= this.connect('notify::allocation',
+            () => this._animatePopovers(true));
+
+        this._followKeyboard();
+    }
+
+    _releasePopover(popover) {
+        if (!popover.__trackedByOSK)
+            return;
+
+        const windowActor = popover.get_compositor_private();
+        windowActor.translation_y = popover.__origTranslationY;
+        windowActor.disconnect(popover.__notifyAllocationId);
+        delete popover.__origTranslationY;
+        delete popover.__notifyAllocationId;
+        delete popover.__trackedByOSK;
     }
 });
 

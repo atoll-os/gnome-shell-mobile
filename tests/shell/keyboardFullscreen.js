@@ -22,6 +22,10 @@ export async function run() {
     await Scripting.waitLeisure();
     await Scripting.createTestWindow({width: 300, height: 300, textInput: true});
     await Scripting.waitTestWindows();
+    for (let i = 0; i < 100 && !global.display.focus_window; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await Scripting.sleep(100);
+    }
     await Scripting.sleep(1000);
 
     const window = global.display.focus_window;
@@ -34,7 +38,7 @@ export async function run() {
     const cursorAt = async (y, height = 20) => {
         Main.inputMethod.emit('cursor-location-changed',
             new Graphene.Rect().init(monitor.x + 10, y, 1, height));
-        await Scripting.sleep(100);
+        await Scripting.sleep(300);
     };
     const check = (what, ok) => {
         if (!ok)
