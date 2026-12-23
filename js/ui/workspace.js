@@ -661,9 +661,11 @@ export const WorkspaceLayout = GObject.registerClass({
 
         const childBox = new Clutter.ActorBox();
 
+        this._allocateFill(allocationScale);
+
         if (Main.layoutManager.size_class === SizeClass.XSMALL) {
             for (const child of container) {
-                if (!child.visible)
+                if (!child.visible || child === this.fill)
                     continue;
 
                 const windowInfo = this._windows.get(child);
@@ -879,6 +881,27 @@ export const WorkspaceLayout = GObject.registerClass({
         this.layout_changed();
     }
 
+    // A window over the full width that does not reach down to the bottom panel,
+    // as its client did not draw its full height yet: fill the rest of the card,
+    // so that nobody looks through it.
+    _allocateFill(scale) {
+        const {x, y, width, height} = this._workarea;
+        let top = 0;
+        for (const {metaWindow} of this._windows.values()) {
+            const rect = metaWindow.get_frame_rect();
+            if (metaWindow.showing_on_its_workspace() && metaWindow.maximized_horizontally &&
+                rect.x <= x && rect.width >= width)
+                top = Math.max(top, rect.y + rect.height - y);
+        }
+
+        const box = new Clutter.ActorBox();
+        if (Main.layoutManager.size_class === SizeClass.XSMALL && top > 0 && top < height) {
+            box.set_origin(0, Math.floor(top * scale));
+            box.set_size(width * scale, Math.ceil((height - top) * scale) + 1);
+        }
+        this.fill.allocate(box);
+    }
+
     syncStacking(stackIndices) {
         const windows = [...this._windows.keys()];
         windows.sort((a, b) => {
@@ -893,6 +916,7 @@ export const WorkspaceLayout = GObject.registerClass({
             window.setStackAbove(lastWindow);
             lastWindow = window;
         }
+        this._container?.set_child_below_sibling(this.fill, null);
 
         this._needsLayout = true;
         this.layout_changed();
@@ -1089,39 +1113,45 @@ class Workspace extends St.Widget {
         if (Main.wm.workspaceTracker.singleWindowWorkspaces)
             this._background.add_style_class_name('empty');
 
-        if (Main.layoutManager.bottomPanelBox.height > 0) {
-            this._bottomPanelBox = new St.Bin({
-                name: 'bottomPanelBox',
-                reactive: true,
-                pivot_point: new Graphene.Point({x: 0, y: 1}),
-                visible: false,
-            });
+        // The first workspaces are made before the size class is known, so all
+        // have one, to be seen where there is a bottom panel
+        this._bottomPanelBox = new St.Bin({
+            name: 'bottomPanelBox',
+            reactive: true,
+            pivot_point: new Graphene.Point({x: 0, y: 1}),
+            visible: false,
+        });
+        this._bottomPanelBox.child = new St.Widget({
+            name: 'bottomPanelLine',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
+        });
+        Main.layoutManager.connectObject('notify::size-class',
+            () => this._syncBottomPanel(), this);
 
-            this._settings = new Gio.Settings({
-                schema_id: 'org.gnome.desktop.interface',
-            });
+        // In the bottom panel's color, as a part of it
+        this._fill = new St.Widget({name: 'bottomPanelBox'});
 
-            const updateColorScheme = () => {
-                const colorScheme = this._settings.get_string('color-scheme');
+        this._settings = new Gio.Settings({
+            schema_id: 'org.gnome.desktop.interface',
+        });
+
+        const updateColorScheme = () => {
+            const colorScheme = this._settings.get_string('color-scheme');
+            for (const actor of [this._bottomPanelBox, this._fill]) {
                 if (colorScheme === 'prefer-dark')
-                    this._bottomPanelBox.add_style_class_name('dark-mode-enabled');
+                    actor.add_style_class_name('dark-mode-enabled');
                 else
-                    this._bottomPanelBox.remove_style_class_name('dark-mode-enabled');
-            };
+                    actor.remove_style_class_name('dark-mode-enabled');
+            }
+        };
 
-            this._settings.connect('changed::color-scheme',
-                updateColorScheme);
+        this._settings.connect('changed::color-scheme',
+            updateColorScheme);
 
-            updateColorScheme();
-
-            this._bottomPanelBox.child = new St.Widget({
-                name: 'bottomPanelLine',
-                x_expand: true,
-                x_align: Clutter.ActorAlign.CENTER,
-                y_align: Clutter.ActorAlign.CENTER,
-                pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
-            });
-        }
+        updateColorScheme();
 
         this.connect('notify::mapped', () => {
             if (this.mapped) {
@@ -1143,10 +1173,7 @@ class Workspace extends St.Widget {
             }
         });
 
-        if (this._bottomPanelBox) {
-            this._background.add_child(this._bottomPanelBox);
-            this._background.bottom_panel_actor = this._bottomPanelBox;
-        }
+        this._background.add_child(this._bottomPanelBox);
 
         this.add_child(this._background);
 
@@ -1162,6 +1189,8 @@ class Workspace extends St.Widget {
         });
         this._container.layout_manager = layoutManager;
         this.add_child(this._container);
+        this._container.add_child(this._fill);
+        layoutManager.fill = this._fill;
 
         this.metaWorkspace = metaWorkspace;
 
@@ -1193,6 +1222,7 @@ class Workspace extends St.Widget {
 
         this._skipTaskbarSignals = new Map();
         this._windows = [];
+        this._syncBottomPanel();
         this._layoutFrozenId = 0;
 
         // DND requires this to be set
@@ -1618,16 +1648,22 @@ class Workspace extends St.Widget {
         if (Main.wm.workspaceTracker.singleWindowWorkspaces && this._windows.length === 0)
             this._background.remove_style_class_name('empty');
 
-        if (this._bottomPanelBox && this._windows.length === 0)
-            this._bottomPanelBox.show();
-
         // show again in case swipe-up-to-close was used and new window appears on WS
         this.opacity = 255;
         this.translation_y = 0;
 
         this._windows.push(clone);
+        this._syncBottomPanel();
 
         return clone;
+    }
+
+    _syncBottomPanel() {
+        const hasPanel = Main.layoutManager.size_class === SizeClass.XSMALL;
+
+        // The background makes room for it as soon as it has one
+        this._background.bottom_panel_actor = hasPanel ? this._bottomPanelBox : null;
+        this._bottomPanelBox.visible = hasPanel && this._windows.length > 0;
     }
 
     _removeWindowClone(metaWin) {
@@ -1642,10 +1678,9 @@ class Workspace extends St.Widget {
         if (Main.wm.workspaceTracker.singleWindowWorkspaces && this._windows.length === 1)
             this._background.add_style_class_name('empty');
 
-        if (this._bottomPanelBox && this._windows.length === 1)
-            this._bottomPanelBox.hide();
-
-        return this._windows.splice(index, 1).pop();
+        const [clone] = this._windows.splice(index, 1);
+        this._syncBottomPanel();
+        return clone;
     }
 
     _onStyleChanged() {

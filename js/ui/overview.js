@@ -490,11 +490,15 @@ export class Overview extends Signals.EventEmitter {
             this._shownForWorkspacesGesture = true;
 
             this._shown = true;
-            this._animationInProgress = true;
 
+            // Before the animation counts as in progress, or there is no grab:
+            // the window would not hear that the search entry takes the text
+            // input, and its text field would be dead after the gesture
             Main.layoutManager.showOverview();
             if (!this._syncGrab())
                 return;
+
+            this._animationInProgress = true;
         }
 
         this._overview.controls.workspacesGestureBegin(tracker, monitor);

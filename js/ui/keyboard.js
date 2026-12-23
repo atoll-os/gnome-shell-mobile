@@ -1437,9 +1437,12 @@ export const Keyboard = GObject.registerClass({
             this.translation_y = this.height;
         });
 
-        Main.overview.connect('showing', () => {
-            this.close(true);
-        });
+        this._windowBeforeOverview = null;
+        Main.overview.connectObject(
+            'showing', () => this._leaveForOverview(),
+            'shown', () => (this._windowBeforeOverview = null),
+            'hiding', () => this._closeNow(),
+            'hidden', () => this._returnFromOverview(), this);
 
         this._panGesture = new Clutter.PanGesture({
             pan_axis: Clutter.PanAxis.Y,
@@ -1573,6 +1576,7 @@ export const Keyboard = GObject.registerClass({
         this._releaseWindow();
         this._setFullscreenShift(null, 0);
         Main.inputMethod.disconnectObject(this);
+        Main.overview.disconnectObject(this);
 
         if (this._focusTracker) {
             this._focusTracker.disconnectObject(this);
@@ -2377,6 +2381,10 @@ export const Keyboard = GObject.registerClass({
     }
 
     close() {
+        this._closeNow();
+    }
+
+    _closeNow() {
         this._clearShowIdle();
         this._keyboardRequested = false;
 
@@ -2436,6 +2444,28 @@ export const Keyboard = GObject.registerClass({
     _animateShowComplete() {
         this._fitWindow();
         this._fitFocusWindow();
+    }
+
+    // Who opens the overview leaves the text field. The window gets its full size
+    // back at once, so that its card is whole, and the keyboard goes while the card
+    // gets smaller. Not with close(): the shell's extensions wrap that to wait for
+    // the finger to lift, and here the finger is the one that swipes.
+    _leaveForOverview() {
+        // Kept when the swipe begins again before it is over
+        if (this._keyboardVisible)
+            this._windowBeforeOverview = this._focusWindow;
+        this._closeNow();
+        this._releaseWindow();
+    }
+
+    // The overview was not reached, as with a swipe that was given up: the
+    // keyboard is there again if the same window is
+    _returnFromOverview() {
+        const window = this._windowBeforeOverview;
+        this._windowBeforeOverview = null;
+
+        if (window && window === global.display.focus_window)
+            this.open();
     }
 
     _getAnimationTime() {
@@ -2783,6 +2813,8 @@ export const Keyboard = GObject.registerClass({
             // It is that small after all, only late
             if (fitted.fits && rect.height === fitted.refused)
                 fitted.refused = null;
+            // A shift begins where the window is, so take it there first
+            this._followKeyboard();
             this._syncFullscreenShift();
 
             const {onReady} = fitted;
