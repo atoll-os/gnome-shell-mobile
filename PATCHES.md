@@ -55,6 +55,9 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | workspace: Fill a card its window does not | Atoll | carried |
 | keyboard: Leave the window for the overview | Atoll | carried |
 | tests: Check the keyboard with the overview | Atoll | carried |
+| keyboard: Leave cursor handles at their cursor | Atoll | carried |
+| keyboard: Move popovers fully above the keys | Atoll | carried |
+| tests: Check popups over the keyboard | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
