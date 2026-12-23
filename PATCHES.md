@@ -53,6 +53,7 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | authPrompt: Do not animate the PIN dots while they are destroyed | Atoll | carried |
 | overview: Grab input for the sideways swipe | Atoll | carried |
 | workspace: Fill a card its window does not | Atoll | carried |
+| keyboard: Leave the window for the overview | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
