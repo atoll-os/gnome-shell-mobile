@@ -289,13 +289,10 @@ export const PinEntryIndicator = GObject.registerClass({
                     delay,
                     duration: 170,
                     translation_y: -7,
-                    onStopped: () => {
+                    onComplete: () => {
                         digit.ease({
                             duration: 200,
                             translation_y: 0,
-                            onStopped: () => {
-                                digit.translation_y = 0;
-                            },
                         });
                     },
                 });
