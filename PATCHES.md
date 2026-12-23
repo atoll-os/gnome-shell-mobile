@@ -43,6 +43,8 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | osk-layouts: Give the terminal row the height of the others | Atoll | carried |
 | osk-layouts: Put / - \| ~ on a long press in terminals | Atoll | carried |
 | tests: Check the terminal layout's keys | Atoll | carried |
+| keyboard: Keep a fullscreen cursor in sight | Atoll | carried |
+| tests: Check a fullscreen window over the keyboard | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
