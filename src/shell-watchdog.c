@@ -6,6 +6,8 @@
  * The shell sets the limit itself, with WATCHDOG_USEC, from its environment:
  *
  *   GNOME_SHELL_WATCHDOG_SEC        the limit; unset or 0: no watchdog
+ *   GNOME_SHELL_WATCHDOG_CALL_SEC   the limit during a phone call; unset or 0:
+ *                                   the same
  *   GNOME_SHELL_WATCHDOG_DELAY_SEC  start to watch only after this time
  *
  * With WatchdogSec= in the unit instead, systemd would also end every shell
@@ -45,6 +47,8 @@ static struct
 {
   char *socket;
   unsigned int limit;
+  unsigned int call_limit;
+  gboolean in_call;
   gboolean sleeping;
   gboolean running;
   unsigned int beat_id;
@@ -119,6 +123,9 @@ apply_limit (void)
   g_autofree char *state = NULL;
   unsigned int limit = watchdog.limit;
 
+  if (watchdog.in_call && watchdog.call_limit)
+    limit = MIN (watchdog.call_limit, limit);
+
   watchdog.interval = limit / BEATS_PER_LIMIT;
 
   if (watchdog.sleeping)
@@ -141,7 +148,10 @@ start (gpointer user_data G_GNUC_UNUSED)
 {
   watchdog.running = TRUE;
   apply_limit ();
-  g_message ("Watchdog: a shell that hangs for %u s is ended", watchdog.limit);
+  g_message ("Watchdog: a shell that hangs for %u s is ended, for %u s during a call",
+             watchdog.limit,
+             watchdog.call_limit ? MIN (watchdog.call_limit, watchdog.limit)
+                                 : watchdog.limit);
 
   return G_SOURCE_REMOVE;
 }
@@ -156,6 +166,7 @@ _shell_watchdog_init (void)
 {
   const char *socket_path = g_getenv ("NOTIFY_SOCKET");
   unsigned int limit = take_env_seconds ("GNOME_SHELL_WATCHDOG_SEC");
+  unsigned int call_limit = take_env_seconds ("GNOME_SHELL_WATCHDOG_CALL_SEC");
   unsigned int delay = take_env_seconds ("GNOME_SHELL_WATCHDOG_DELAY_SEC");
 
   if (!limit || !socket_path || watchdog.socket)
@@ -170,10 +181,30 @@ _shell_watchdog_init (void)
 
   watchdog.socket = g_strdup (socket_path);
   watchdog.limit = MAX (limit, MIN_LIMIT_SEC);
+  watchdog.call_limit = call_limit ? MAX (call_limit, MIN_LIMIT_SEC) : 0;
 
   if (delay)
     g_message ("Watchdog: starts in %u s", delay);
   g_timeout_add_seconds (delay, start, NULL);
+}
+
+/**
+ * shell_util_set_watchdog_in_call:
+ * @in_call: whether there is a phone call
+ *
+ * During a phone call a shell that hangs is ended sooner, as nobody can hang up
+ * without it.
+ */
+void
+shell_util_set_watchdog_in_call (gboolean in_call)
+{
+  if (watchdog.in_call == !!in_call)
+    return;
+
+  watchdog.in_call = !!in_call;
+
+  if (watchdog.running && watchdog.call_limit)
+    apply_limit ();
 }
 
 /**

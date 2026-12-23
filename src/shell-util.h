@@ -72,6 +72,8 @@ gboolean shell_util_systemd_unit_exists_finish (GAsyncResult  *res,
 
 void shell_util_sd_notify (void);
 
+void shell_util_set_watchdog_in_call (gboolean in_call);
+
 void shell_util_set_watchdog_sleeping (gboolean sleeping);
 
 gboolean shell_util_has_x11_display_extension (MetaDisplay *display,
