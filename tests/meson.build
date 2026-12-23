@@ -128,6 +128,9 @@ shell_tests = [
     'name': 'lockScreenNotifications',
   },
   {
+    'name': 'lockScreenSwipes',
+  },
+  {
     'name': 'lockScreenOverlay',
     'env': {
       # The shader cache used by the clients can cause writes to the test home
