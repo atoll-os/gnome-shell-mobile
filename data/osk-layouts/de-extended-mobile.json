@@ -7,23 +7,29 @@
         [
           {
             "height": 0.75,
+            "keyval": "0xff1b",
+            "label": "Esc",
+            "width": 1.5
+          },
+          {
+            "height": 0.75,
             "keyval": "0xff09",
             "label": "Tab",
-            "width": 2
+            "width": 1.5
           },
           {
             "action": "modifier",
             "height": 0.75,
             "keyval": "0xffe3",
             "label": "Ctrl",
-            "width": 2
+            "width": 1.5
           },
           {
             "action": "modifier",
             "height": 0.75,
             "keyval": "0xffe9",
             "label": "Alt",
-            "width": 2
+            "width": 1.5
           },
           {
             "height": 0.75,
@@ -292,23 +298,29 @@
         [
           {
             "height": 0.75,
+            "keyval": "0xff1b",
+            "label": "Esc",
+            "width": 1.5
+          },
+          {
+            "height": 0.75,
             "keyval": "0xff09",
             "label": "Tab",
-            "width": 2
+            "width": 1.5
           },
           {
             "action": "modifier",
             "height": 0.75,
             "keyval": "0xffe3",
             "label": "Ctrl",
-            "width": 2
+            "width": 1.5
           },
           {
             "action": "modifier",
             "height": 0.75,
             "keyval": "0xffe9",
             "label": "Alt",
-            "width": 2
+            "width": 1.5
           },
           {
             "height": 0.75,
@@ -577,23 +589,29 @@
         [
           {
             "height": 0.75,
+            "keyval": "0xff1b",
+            "label": "Esc",
+            "width": 1.5
+          },
+          {
+            "height": 0.75,
             "keyval": "0xff09",
             "label": "Tab",
-            "width": 2
+            "width": 1.5
           },
           {
             "action": "modifier",
             "height": 0.75,
             "keyval": "0xffe3",
             "label": "Ctrl",
-            "width": 2
+            "width": 1.5
           },
           {
             "action": "modifier",
             "height": 0.75,
             "keyval": "0xffe9",
             "label": "Alt",
-            "width": 2
+            "width": 1.5
           },
           {
             "height": 0.75,
@@ -860,23 +878,29 @@
         [
           {
             "height": 0.75,
+            "keyval": "0xff1b",
+            "label": "Esc",
+            "width": 1.5
+          },
+          {
+            "height": 0.75,
             "keyval": "0xff09",
             "label": "Tab",
-            "width": 2
+            "width": 1.5
           },
           {
             "action": "modifier",
             "height": 0.75,
             "keyval": "0xffe3",
             "label": "Ctrl",
-            "width": 2
+            "width": 1.5
           },
           {
             "action": "modifier",
             "height": 0.75,
             "keyval": "0xffe9",
             "label": "Alt",
-            "width": 2
+            "width": 1.5
           },
           {
             "height": 0.75,
