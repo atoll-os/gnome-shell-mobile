@@ -1559,6 +1559,14 @@ export const Keyboard = GObject.registerClass({
     _onFocusPopoverAdded(focusTracker, newPopover) {
         this._focusPopovers.add(newPopover);
 
+        // Only a popup with a grab can have the keyboard's focus, and it has the
+        // grab before it is shown. The actor of such a grab is mutter's own, that
+        // of the shell's grabs is in the uiGroup. Popups without one belong to a
+        // place in their window, as the handle of a text cursor does, and have to
+        // stay there.
+        const grabActor = global.stage.get_grab_actor();
+        newPopover.__staysWithWindow = !grabActor || Main.uiGroup.contains(grabActor);
+
         if (this._keyboardVisible && !Main.overview.visible)
             this._animatePopovers(true);
     }
@@ -2584,9 +2592,23 @@ export const Keyboard = GObject.registerClass({
 
         for (const popover of this._focusPopovers) {
             const actor = popover.get_compositor_private();
-            if (popover.__trackedByOSK && actor)
-                actor.translation_y = -Math.max(shift, this._popoverShift) * shown;
+            if (!popover.__trackedByOSK || !actor)
+                continue;
+
+            const moved = this._getMovedParentActor(popover)?.translation_y ?? 0;
+            actor.translation_y = popover.__staysWithWindow
+                ? moved
+                : Math.min(moved, -this._popoverShift * shown);
         }
+    }
+
+    // The actor of the window a popover belongs to, if that moves with the keyboard
+    _getMovedParentActor(popover) {
+        let parent = popover.get_transient_for();
+        while (parent && parent !== this._fitted?.window && parent !== this._shiftedWindow)
+            parent = parent.get_transient_for();
+
+        return parent?.get_compositor_private() ?? null;
     }
 
     // Take a window along with the keyboard, or put it back where it was. The
@@ -2967,7 +2989,7 @@ export const Keyboard = GObject.registerClass({
                     () => this._animatePopovers(true));
             }
 
-            if (!windowActor.has_allocation())
+            if (popover.__staysWithWindow || !windowActor.has_allocation())
                 continue;
 
             const popoverOverlap = (windowActor.y + windowActor.height) - keyboardY1;
