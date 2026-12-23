@@ -66,6 +66,8 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | keyboard: Offer dictation again | Atoll | carried |
 | keyboard: Move dictation to the suggestions | Atoll | carried |
 | tests: Check where dictation is offered | Atoll | carried |
+| keyboard: Move the cursor from the space bar | Atoll | carried |
+| tests: Check the cursor from the space bar | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
