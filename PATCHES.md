@@ -35,6 +35,8 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | speechRecognizer: Read again when models change on disk | Atoll | carried |
 | unlockDialog: Call emergency numbers without opening Calls | Atoll | carried |
 | screenShield: Show only the call window, and only during a call | Atoll | carried; needs Atoll's Calls, whose call window has an app id of its own |
+| watchdog: Tell systemd that the main loop runs | Atoll | carried |
+| screenShield: End a hanging shell sooner during a call | Atoll | carried; needs `PhoneCalls` of the commit above |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so

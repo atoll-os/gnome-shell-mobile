@@ -157,7 +157,10 @@ export class ScreenShield extends Signals.EventEmitter {
 
         this._callWindowAppId = CALL_WINDOW_APP_ID;
         this._phoneCalls = new PhoneCalls();
-        this._phoneCalls.connect('changed', () => this._syncOverlayWindows());
+        this._phoneCalls.connect('changed', () => {
+            this._syncOverlayWindows();
+            Shell.util_set_watchdog_in_call(this._phoneCalls.ongoing);
+        });
         global.window_manager.connectObject('map',
             (shellwm, actor) => this._onWindowMapped(actor), this);
         global.display.connectObject('notify::focus-window',
@@ -569,6 +572,8 @@ export class ScreenShield extends Signals.EventEmitter {
     }
 
     _prepareForSleep(loginManager, aboutToSuspend) {
+        Shell.util_set_watchdog_sleeping(aboutToSuspend);
+
         if (aboutToSuspend) {
             this._dialog?.cancel();
             if (!this._settings.get_boolean(LOCK_ENABLED_KEY) || this._isLocked)
