@@ -157,6 +157,9 @@ shell_tests = [
     'name': 'lockTwice',
   },
   {
+    'name': 'pinEntryIndicator',
+  },
+  {
     'name': 'calendarEventSource',
   },
   {
