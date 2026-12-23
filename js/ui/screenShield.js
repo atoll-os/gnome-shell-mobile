@@ -20,6 +20,7 @@ import * as ShellDBus from './shellDBus.js';
 import * as SmartcardManager from '../gdm/smartcardManager.js';
 
 import {adjustAnimationTime} from '../misc/animationUtils.js';
+import {BusNameProcess} from '../misc/busNameProcess.js';
 import {PhoneCalls} from '../misc/phoneCalls.js';
 
 const SCREENSAVER_SCHEMA = 'org.gnome.desktop.screensaver';
@@ -31,11 +32,18 @@ const DISABLE_LOCK_KEY = 'disable-lock-screen';
 
 const LOCKED_STATE_STR = 'screenShield.locked';
 
-// The app id of the one window that shows on top of the lock screen: the window
-// Calls has for calls. Its other windows have the app id of the app, and stay
-// behind the lock screen: the dial pad, the history and the contacts are for
-// the user who unlocked
+// The app ids of the two windows that show on top of the lock screen. This is
+// the window Calls has for calls. Its other windows have the app id of the app,
+// and stay behind the lock screen: the dial pad, the history and the contacts
+// are for the user who unlocked
 const CALL_WINDOW_APP_ID = 'org.gnome.Calls.CallWindow';
+
+// And this is the window Clocks has as long as an alarm or a timer rings, with
+// nothing but the buttons to stop it and to snooze. The main window of Clocks
+// has the app id of the app, and stays behind the lock screen
+const RINGING_WINDOW_APP_ID = 'org.gnome.clocks.Ringing';
+const CLOCKS_NAME = 'org.gnome.clocks';
+const CLOCKS_PROGRAM = '/usr/bin/gnome-clocks';
 
 // ScreenShield animation time
 // - STANDARD_FADE_TIME is used when the session goes idle
@@ -151,7 +159,7 @@ export class ScreenShield extends Signals.EventEmitter {
         // their actors
         this._overlayWindows = new Map();
 
-        // Windows that mapped and were not found to be the call window yet
+        // Windows that mapped and were not found to be one of those yet
         this._newWindows = new Set();
         this._refocusLaterId = 0;
 
@@ -161,6 +169,9 @@ export class ScreenShield extends Signals.EventEmitter {
             this._syncOverlayWindows();
             Shell.util_set_watchdog_in_call(this._phoneCalls.ongoing);
         });
+        this._clocksProcess = new BusNameProcess(CLOCKS_NAME,
+            Gio.DBus.session, CLOCKS_PROGRAM);
+        this._clocksProcess.connect('changed', () => this._syncOverlayWindows());
         global.window_manager.connectObject('map',
             (shellwm, actor) => this._onWindowMapped(actor), this);
         global.display.connectObject('notify::focus-window',
@@ -358,36 +369,49 @@ export class ScreenShield extends Signals.EventEmitter {
 
     /**
      * Whether a window may show on top of the lock screen: only the call window
-     * of Calls, and only during a call.
+     * of Calls, and only during a call, and the window of Clocks for what rings.
      *
      * An app picks its app id itself, so the window also has to be of the
-     * process that owns the name of Calls on the session bus. The process of a
+     * process that owns the name of the app on the session bus. The process of a
      * Wayland client is what the kernel says, that of an X11 client is not.
      *
      * @param {Meta.Window} window - the window
      * @returns {boolean}
      */
+    _mayShowWhenLocked(window) {
+        return window.get_client_type() === Meta.WindowClientType.WAYLAND &&
+            window.get_sandboxed_app_id() === null &&
+            window.get_window_type() === Meta.WindowType.NORMAL &&
+            (this._isCallWindow(window) || this._isRingingWindow(window));
+    }
+
     _isCallWindow(window) {
         return this._phoneCalls.ongoing &&
             this._phoneCalls.pid > 0 &&
-            window.get_client_type() === Meta.WindowClientType.WAYLAND &&
             window.get_pid() === this._phoneCalls.pid &&
-            window.get_sandboxed_app_id() === null &&
-            window.get_wm_class() === this._callWindowAppId &&
-            window.get_window_type() === Meta.WindowType.NORMAL;
+            window.get_wm_class() === this._callWindowAppId;
+    }
+
+    // Clocks does not run all the time, and any app can take a name that is
+    // free. So this also asks for the program
+    _isRingingWindow(window) {
+        return this._clocksProcess.pid > 0 &&
+            this._clocksProcess.runsProgram &&
+            window.get_pid() === this._clocksProcess.pid &&
+            window.get_wm_class() === RINGING_WINDOW_APP_ID;
     }
 
     _syncOverlayWindows() {
         if (this._isGreeter)
             return;
 
-        const callWindows = global.get_window_actors()
+        const windows = global.get_window_actors()
             .map(actor => actor.meta_window)
-            .filter(window => this._isCallWindow(window));
-        const isNew = callWindows.some(window => this._newWindows.has(window));
-        callWindows.forEach(window => this._forgetNewWindow(window));
+            .filter(window => this._mayShowWhenLocked(window));
+        const isNew = windows.some(window => this._newWindows.has(window));
+        windows.forEach(window => this._forgetNewWindow(window));
 
-        // A call that comes in while the screen is off but not locked yet
+        // A call or an alarm while the screen is off but not locked yet
         // would wake up the screen, and with that unlock it, with nobody there
         if (isNew && this._isActive && !this._isLocked &&
             this._settings.get_boolean(LOCK_ENABLED_KEY)) {
@@ -397,10 +421,10 @@ export class ScreenShield extends Signals.EventEmitter {
 
         if (this._isLocked) {
             for (const window of [...this._overlayWindows.keys()]) {
-                if (!callWindows.includes(window))
+                if (!windows.includes(window))
                     this._removeOverlayWindow(window);
             }
-            callWindows.forEach(window => this._addOverlayWindow(window));
+            windows.forEach(window => this._addOverlayWindow(window));
         }
 
         if (isNew)
@@ -428,8 +452,8 @@ export class ScreenShield extends Signals.EventEmitter {
     _onWindowMapped(actor) {
         const window = actor.meta_window;
 
-        // Whether this is the call window may only turn out later, when Calls
-        // tells about the call
+        // Whether this window may show may only turn out later, when Calls
+        // tells about the call or the process of the app is known
         this._newWindows.add(window);
         window.connectObject('unmanaged',
             () => this._onWindowUnmanaged(window), this);
@@ -481,7 +505,7 @@ export class ScreenShield extends Signals.EventEmitter {
     }
 
     // A window that opens behind the lock screen may get the focus, and with
-    // it what is typed, and switch to a workspace without the call window
+    // it what is typed, and switch to a workspace without the window shown
     _syncKeyFocus() {
         const window = global.display.focus_window;
         if (!this._isLocked || this._isGreeter || !window ||
