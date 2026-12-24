@@ -60,6 +60,9 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | tests: Check popups over the keyboard | Atoll | carried |
 | keyboard: Let popups open above the keys | Atoll | carried |
 | tests: Check a bubble right above the keys | Atoll | carried |
+| keyboard: Move dialogs only as far as their field needs | Atoll | carried |
+| tests: Check dialogs over the keyboard | Atoll | carried |
+| tests: Pull at the keyboard from above it at a phone's size | Atoll | carried |
 | swipeTracker: Let a swipe that comes back end there | Atoll | carried |
 | tests: Check the overview at a phone's size | Atoll | carried |
 | osk-layouts: Widen the phones' space bar | Atoll | carried |
