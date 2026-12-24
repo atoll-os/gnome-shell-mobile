@@ -1446,6 +1446,7 @@ export const Keyboard = GObject.registerClass({
             }, this);
         Main.inputMethod.connectObject(
             'cursor-location-changed', (_method, rect) => this._onCursorLocationChanged(rect), this);
+        this._floatingWindow = null;
         this._shiftedWindow = null;
         this._fullscreenShift = 0;
         this._shiftAdjustment = new St.Adjustment({actor: this, lower: 0, upper: 100000});
@@ -2741,7 +2742,8 @@ export const Keyboard = GObject.registerClass({
 
         for (const popover of this._focusPopovers) {
             const actor = popover.get_compositor_private();
-            if (!popover.__trackedByOSK || !actor)
+            // A dialog with the focus is taken for a popover too, and moves by itself
+            if (!popover.__trackedByOSK || !actor || popover === this._shiftedWindow)
                 continue;
 
             const moved = this._getMovedParentActor(popover)?.translation_y ?? 0;
@@ -2810,6 +2812,10 @@ export const Keyboard = GObject.registerClass({
         if (!show) {
             if (this._fitted?.window === window)
                 this._releaseWindow();
+            if (this._floatingWindow === window) {
+                this._floatingWindow = null;
+                this._syncFullscreenShift();
+            }
             return;
         }
 
@@ -2825,8 +2831,14 @@ export const Keyboard = GObject.registerClass({
         this._releaseWindow();
 
         const actor = window?.get_compositor_private();
-        if (!actor || !window.maximized_vertically || window.is_fullscreen() || window.is_alien())
+        if (!actor || window.is_fullscreen() || window.is_alien())
             return;
+
+        // Its size is its own, as that of a dialog: it is only moved
+        if (!window.maximized_vertically) {
+            this._floatingWindow = window;
+            return;
+        }
 
         const rect = window.get_frame_rect();
         window.__keyboardMoved = true;
@@ -2858,6 +2870,8 @@ export const Keyboard = GObject.registerClass({
     // Let go of the window, in full size and in its place, or as it is if it
     // goes away
     _releaseWindow(unmanaging = false) {
+        this._floatingWindow = null;
+
         const fitted = this._fitted;
         if (!fitted)
             return;
@@ -2890,6 +2904,7 @@ export const Keyboard = GObject.registerClass({
             return;
 
         this._animateWindow(this._focusWindow, true);
+        this._syncFullscreenShift();
     }
 
     _setMaximizedVertically(window, actor, maximized) {
@@ -3069,12 +3084,14 @@ export const Keyboard = GObject.registerClass({
             !this._keyboardVisible && !this._gestureInProgress)
             return;
 
-        // Neither does a window fit that cannot be as small as the keyboard wants
+        // Neither does a window fit that cannot be as small as the keyboard wants,
+        // and one that is not maximized keeps its size
+        const isFloating = !!window && !window.is_fullscreen() && this._floatingWindow === window;
         const tooHigh = !window?.is_fullscreen() &&
             this._fitted?.window === window && this._fitted.refused !== null;
 
         if ((!this._keyboardVisible && !this._gestureInProgress) || Main.overview.visible || Main.modalCount > 0 ||
-            !(window?.is_fullscreen() || tooHigh) ||
+            !(window?.is_fullscreen() || tooHigh || isFloating) ||
             window.get_monitor() !== Main.layoutManager.keyboardMonitor.index) {
             this._setFullscreenShift(null, 0);
             return;
@@ -3091,7 +3108,8 @@ export const Keyboard = GObject.registerClass({
 
         const monitor = Main.layoutManager.keyboardMonitor;
         const top = monitor.y + monitor.height - height;
-        const highest = tooHigh ? window.get_work_area_current_monitor().y : monitor.y;
+        const highest = tooHigh || isFloating
+            ? window.get_work_area_current_monitor().y : monitor.y;
         const {y1, y2} = this._cursor;
 
         // Stay while the cursor can be seen, so that a cursor going up and down
@@ -3102,8 +3120,18 @@ export const Keyboard = GObject.registerClass({
         else if (y1 - FULLSCREEN_CURSOR_MARGIN - shift < highest)
             shift = y1 - FULLSCREEN_CURSOR_MARGIN - highest;
 
+        // What the client reports can be a whole field: rather its end is under the
+        // keys than its beginning off the screen
+        shift = Math.min(shift, Math.max(0, y1 - highest));
+
         // No further than to the window's own bottom edge
-        const furthest = tooHigh ? Math.max(0, this._fitted.bottom - top) : height;
+        let furthest = height;
+        if (tooHigh) {
+            furthest = Math.max(0, this._fitted.bottom - top);
+        } else if (isFloating) {
+            const rect = window.get_frame_rect();
+            furthest = Math.max(0, rect.y + rect.height - top);
+        }
         this._setFullscreenShift(window, Math.clamp(Math.ceil(shift), 0, Math.ceil(furthest)));
     }
 
