@@ -226,6 +226,19 @@ st_entry_dispose (GObject *object)
 }
 
 static void
+st_entry_finalize (GObject *object)
+{
+  StEntryPrivate *priv = ST_ENTRY_PRIV (object);
+
+  /* A destroyed entry can still be in use, for instance as the last child
+   * its parent remembers, so these must stay valid as long as the entry is */
+  g_clear_object (&priv->entry);
+  g_clear_object (&priv->hint_actor);
+
+  G_OBJECT_CLASS (st_entry_parent_class)->finalize (object);
+}
+
+static void
 st_entry_update_hint_visibility (StEntry *self)
 {
   StEntryPrivate *priv = ST_ENTRY_PRIV (self);
@@ -810,6 +823,7 @@ st_entry_class_init (StEntryClass *klass)
   gobject_class->set_property = st_entry_set_property;
   gobject_class->get_property = st_entry_get_property;
   gobject_class->dispose = st_entry_dispose;
+  gobject_class->finalize = st_entry_finalize;
 
   actor_class->get_accessible_type = st_entry_accessible_get_type;
   actor_class->get_preferred_width = st_entry_get_preferred_width;
@@ -1033,6 +1047,7 @@ st_entry_init (StEntry *entry)
                               "reactive", TRUE,
                               "single-line-mode", TRUE,
                               NULL);
+  g_object_ref_sink (priv->entry);
 
   g_object_bind_property (G_OBJECT (entry), "reactive",
                           priv->entry, "reactive",
@@ -1476,12 +1491,12 @@ st_entry_set_hint_actor (StEntry      *entry,
   if (priv->hint_actor != NULL)
     {
       clutter_actor_remove_child (CLUTTER_ACTOR (entry), priv->hint_actor);
-      priv->hint_actor = NULL;
+      g_clear_object (&priv->hint_actor);
     }
 
   if (hint_actor != NULL)
     {
-      priv->hint_actor = hint_actor;
+      priv->hint_actor = g_object_ref_sink (hint_actor);
       clutter_actor_add_child (CLUTTER_ACTOR (entry), priv->hint_actor);
     }
 

@@ -175,6 +175,9 @@ shell_tests = [
     'name': 'pinEntryIndicator',
   },
   {
+    'name': 'entryDestroy',
+  },
+  {
     'name': 'calendarEventSource',
   },
   {
