@@ -27,6 +27,11 @@ export async function run() {
     if (!stSettings.enable_animations)
         stSettings.uninhibit_animations();
 
+    // Early: with a touchscreen the keyboard of a phone gets another row, and the
+    // finger below has to go down above it
+    const seat = global.stage.context.get_backend().get_default_seat();
+    const touch = seat.create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
+
     Main.overview.hide();
     await Scripting.waitLeisure();
     await Scripting.createTestWindow({width: 300, height: 300, textInput: true});
@@ -160,8 +165,6 @@ export async function run() {
     // Under a finger, down and up again
     keyboard.open();
     await Scripting.sleep(900);
-    const seat = global.stage.context.get_backend().get_default_seat();
-    const touch = seat.create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
     const x = monitor.x + monitor.width / 2;
     const y = monitor.y + monitor.height - keyboard.height - 40;
     const pulled = await record(async () => {
