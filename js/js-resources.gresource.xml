@@ -35,6 +35,7 @@
     <file>misc/dbusErrors.js</file>
     <file>misc/dbusUtils.js</file>
     <file>misc/dependencies.js</file>
+    <file>misc/edgeColor.js</file>
     <file>misc/errorUtils.js</file>
     <file>misc/extensionUtils.js</file>
     <file>misc/fileUtils.js</file>
@@ -72,6 +73,7 @@
     <file>ui/background.js</file>
     <file>ui/backgroundMenu.js</file>
     <file>ui/barLevel.js</file>
+    <file>ui/bottomPanelColor.js</file>
     <file>ui/boxpointer.js</file>
     <file>ui/calendar.js</file>
     <file>ui/checkBox.js</file>

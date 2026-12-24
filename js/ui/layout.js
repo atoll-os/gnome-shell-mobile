@@ -11,6 +11,7 @@ import * as Signals from '../misc/signals.js';
 
 import * as Background from './background.js';
 import * as BackgroundMenu from './backgroundMenu.js';
+import {BottomPanelColor} from './bottomPanelColor.js';
 
 import * as DND from './dnd.js';
 import * as Main from './main.js';
@@ -374,18 +375,7 @@ export const LayoutManager = GObject.registerClass({
             schema_id: 'org.gnome.desktop.interface',
         });
 
-        const updateColorScheme = () => {
-            const colorScheme = this._settings.get_string('color-scheme');
-            if (colorScheme === 'prefer-dark')
-                this.bottomPanelBox.add_style_class_name('dark-mode-enabled');
-            else
-                this.bottomPanelBox.remove_style_class_name('dark-mode-enabled');
-        };
-
-        this._settings.connect('changed::color-scheme',
-            updateColorScheme);
-
-        updateColorScheme();
+        this._bottomPanelColor = new BottomPanelColor(this.bottomPanelBox, this._settings);
 
         this.bottomPanelBox.child = new St.Widget({
             name: 'bottomPanelLine',
@@ -503,6 +493,15 @@ export const LayoutManager = GObject.registerClass({
         }));
     }
 
+    /**
+     * @param {?Meta.Window} window - a window
+     * @returns {?{red: number, green: number, blue: number}} the color of the strip below it, null for
+     *   that of the system's style
+     */
+    getBottomPanelColor(window) {
+        return this._bottomPanelColor.getWindowColor(window);
+    }
+
     inhibitShowBottomPanel() {
         this._bottomPanelInhibitCount++;
 
@@ -539,6 +538,7 @@ export const LayoutManager = GObject.registerClass({
             this.bottomPanelBox.opacity = 0;
         });
         Main.overview.connect('hidden', this.maybeShowBottomPanel.bind(this));
+        this._bottomPanelColor.init();
         Main.sessionMode.connect('updated', () => {
             if (!Main.sessionMode.hasBottomPanel)
                 this.bottomPanelBox.opacity = 0;
