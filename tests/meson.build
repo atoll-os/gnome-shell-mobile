@@ -196,6 +196,9 @@ shell_tests = [
     'name': 'flashlightToggle',
   },
   {
+    'name': 'batteryPluggedIn',
+  },
+  {
     'name': 'quickSettingsPanelClone',
     'options': ['--hotplug'],
   },
