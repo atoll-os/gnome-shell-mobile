@@ -163,6 +163,9 @@ shell_tests = [
     'name': 'keyboardOverview',
   },
   {
+    'name': 'keyboardPull',
+  },
+  {
     'name': 'keyboardDialogs',
   },
   {
