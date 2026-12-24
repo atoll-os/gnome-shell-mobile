@@ -1561,6 +1561,11 @@ export const Keyboard = GObject.registerClass({
     }
 
     _panEnd(gesture) {
+        // Closing turns the gesture off, which cancels it: the keyboard is on its
+        // way out then, and pulled back up it would stay without being open
+        if (!this._keyboardVisible)
+            return;
+
         const velocityY = gesture.get_velocity().get_y();
         const speed = Math.abs(velocityY) || 0.001;
         const panHeight = this.get_transformed_extents().size.height;
