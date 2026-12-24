@@ -58,6 +58,8 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | keyboard: Leave cursor handles at their cursor | Atoll | carried |
 | keyboard: Move popovers fully above the keys | Atoll | carried |
 | tests: Check popups over the keyboard | Atoll | carried |
+| keyboard: Let popups open above the keys | Atoll | carried |
+| tests: Check a bubble right above the keys | Atoll | carried |
 | swipeTracker: Let a swipe that comes back end there | Atoll | carried |
 | tests: Check the overview at a phone's size | Atoll | carried |
 | osk-layouts: Widen the phones' space bar | Atoll | carried |

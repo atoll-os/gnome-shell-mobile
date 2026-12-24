@@ -3,6 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Mtk from 'gi://Mtk';
 import Graphene from 'gi://Graphene';
 import IBus from 'gi://IBus';
 import Shell from 'gi://Shell';
@@ -1450,6 +1451,7 @@ export const Keyboard = GObject.registerClass({
         this._shiftAdjustment = new St.Adjustment({actor: this, lower: 0, upper: 100000});
         this._shiftAdjustment.connect('notify::value', () => this._followKeyboard());
         this._popoverShift = 0;
+        this._popupArea = null;
         this._cursor = null;
 
         this._showIdleId = 0;
@@ -1628,6 +1630,7 @@ export const Keyboard = GObject.registerClass({
     }
 
     _onDestroy() {
+        this._popupArea?.window.set_popup_area?.(null);
         this._releaseWindow();
         this._setFullscreenShift(null, 0);
         Main.inputMethod.disconnectObject(this);
@@ -2715,6 +2718,8 @@ export const Keyboard = GObject.registerClass({
     }
 
     _followKeyboard() {
+        this._syncPopupArea();
+
         const height = this.allocation.get_height();
         if (!(height > 0))
             return;
@@ -2744,6 +2749,50 @@ export const Keyboard = GObject.registerClass({
                 ? moved
                 : Math.min(moved, -this._popoverShift * shown);
         }
+    }
+
+    // Have mutter place the window's popups above the keys: what their client
+    // lets it flip or slide does so, as a menu, and the handle of a text cursor
+    // stays at its cursor. This is about where things are once the keyboard is
+    // up. A window that is moved up until then takes its popups along, so its
+    // popups may reach as much further down.
+    _syncPopupArea() {
+        const window = this._focusWindow;
+        const monitor = Main.layoutManager.keyboardMonitor;
+        const height = this.allocation.get_height();
+
+        let area = null;
+        if (window && monitor && height > 0 && this.translation_y < height &&
+            !Main.overview.visible && window.get_monitor() === monitor.index) {
+            const keys = monitor.y + monitor.height - height;
+            const workArea = window.get_work_area_current_monitor();
+            const top = window.is_fullscreen() ? monitor.y : workArea.y;
+
+            let moved = 0;
+            if (window === this._shiftedWindow)
+                moved = this._fullscreenShift;
+            else if (window === this._fitted?.window && !this._fitted.still)
+                moved = Math.max(0, Math.min(this._fitted.bottom, monitor.y + monitor.height) - keys);
+
+            if (keys > top) {
+                area = new Mtk.Rectangle({
+                    x: workArea.x,
+                    y: Math.ceil(top + moved),
+                    width: workArea.width,
+                    height: Math.floor(keys - top),
+                });
+            }
+        }
+
+        const old = this._popupArea;
+        if (old?.window === window && (area ? old?.area?.equal(area) : !old?.area))
+            return;
+
+        // Before the call, which moves windows and so can lead here again
+        this._popupArea = area ? {window, area} : null;
+        if (old && old.window !== window)
+            old.window.set_popup_area?.(null);
+        window?.set_popup_area?.(area);
     }
 
     // The actor of the window a popover belongs to, if that moves with the keyboard
@@ -3106,6 +3155,7 @@ export const Keyboard = GObject.registerClass({
 
         this._releaseWindow();
         this._focusWindow = window;
+        this._syncPopupArea();
         this._syncFullscreenShift();
         this._fitFocusWindow();
     }
