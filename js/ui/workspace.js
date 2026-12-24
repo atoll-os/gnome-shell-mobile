@@ -8,6 +8,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Background from './background.js';
+import {setBottomPanelColor} from './bottomPanelColor.js';
 import * as DND from './dnd.js';
 import * as Main from './main.js';
 import {SizeClass} from './layout.js';
@@ -1138,23 +1139,13 @@ class Workspace extends St.Widget {
             schema_id: 'org.gnome.desktop.interface',
         });
 
-        const updateColorScheme = () => {
-            const colorScheme = this._settings.get_string('color-scheme');
-            for (const actor of [this._bottomPanelBox, this._fill]) {
-                if (colorScheme === 'prefer-dark')
-                    actor.add_style_class_name('dark-mode-enabled');
-                else
-                    actor.remove_style_class_name('dark-mode-enabled');
-            }
-        };
-
-        this._settings.connect('changed::color-scheme',
-            updateColorScheme);
-
-        updateColorScheme();
+        this._settings.connectObject('changed::color-scheme',
+            () => this._updateBottomPanelColor(), this);
 
         this.connect('notify::mapped', () => {
             if (this.mapped) {
+                this._updateBottomPanelColor();
+
                 let overlayClone;
 
                 if (this.metaWorkspace && this.metaWorkspace._appOpeningOverlay) {
@@ -1664,6 +1655,16 @@ class Workspace extends St.Widget {
         // The background makes room for it as soon as it has one
         this._background.bottom_panel_actor = hasPanel ? this._bottomPanelBox : null;
         this._bottomPanelBox.visible = hasPanel && this._windows.length > 0;
+        this._updateBottomPanelColor();
+    }
+
+    // The strip belongs to the card of the window above it
+    _updateBottomPanelColor() {
+        const window = this._windows.at(-1)?.metaWindow ?? null;
+        const color = Main.layoutManager.getBottomPanelColor(window);
+
+        for (const actor of [this._bottomPanelBox, this._fill])
+            setBottomPanelColor(actor, color, this._settings);
     }
 
     _removeWindowClone(metaWin) {
