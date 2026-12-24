@@ -17,9 +17,13 @@ import {loadInterfaceXML} from '../../misc/fileUtils.js';
 
 const BUS_NAME = 'org.freedesktop.UPower';
 const OBJECT_PATH = '/org/freedesktop/UPower/devices/DisplayDevice';
+const UPOWER_OBJECT_PATH = '/org/freedesktop/UPower';
 
 const DisplayDeviceInterface = loadInterfaceXML('org.freedesktop.UPower.Device');
 const PowerManagerProxy = Gio.DBusProxy.makeProxyWrapper(DisplayDeviceInterface);
+
+const UPowerInterface = loadInterfaceXML('org.freedesktop.UPower');
+const UPowerProxy = Gio.DBusProxy.makeProxyWrapper(UPowerInterface);
 
 const SHOW_BATTERY_PERCENTAGE = 'show-battery-percentage';
 
@@ -43,6 +47,15 @@ const PowerToggle = GObject.registerClass({
                     console.error(error.message);
                 else
                     this._proxy.connectObject('g-properties-changed', () => this._sync(), this);
+                this._sync();
+            });
+
+        this._upowerProxy = new UPowerProxy(Gio.DBus.system, BUS_NAME, UPOWER_OBJECT_PATH,
+            (proxy, error) => {
+                if (error)
+                    console.error(error.message);
+                else
+                    this._upowerProxy.connectObject('g-properties-changed', () => this._sync(), this);
                 this._sync();
             });
 
@@ -71,6 +84,10 @@ const PowerToggle = GObject.registerClass({
         if (!this.visible)
             return;
 
+        // A weak charger may give less than the device uses. The battery is
+        // discharging then, or goes back and forth, but there is a charger
+        const pluggedIn = this._upowerProxy.OnBattery === false;
+
         // The icons
         let chargingState;
         if (this._proxy.State === UPower.DeviceState.CHARGING)
@@ -78,13 +95,15 @@ const PowerToggle = GObject.registerClass({
         else if (this._proxy.State === UPower.DeviceState.PENDING_CHARGE &&
                  this._proxy.ChargeThresholdEnabled)
             chargingState = '-plugged-in';
+        else if (pluggedIn)
+            chargingState = '-charging';
         else
             chargingState = '';
 
         const fillLevel = 10 * Math.floor(this._proxy.Percentage / 10);
         const charged =
             this._proxy.State === UPower.DeviceState.FULLY_CHARGED ||
-            (this._proxy.State === UPower.DeviceState.CHARGING && fillLevel === 100);
+            ((this._proxy.State === UPower.DeviceState.CHARGING || pluggedIn) && fillLevel === 100);
         const icon = charged
             ? 'battery-level-100-charged-symbolic'
             : `battery-level-${fillLevel}${chargingState}-symbolic`;
