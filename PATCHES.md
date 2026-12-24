@@ -80,6 +80,8 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | tests: Check closing the keyboard under a finger | Atoll | carried |
 | layout: Give the home bar's strip the color of the app | Atoll | carried |
 | tests: Check the color of the home bar's strip | Atoll | carried |
+| layout: Read the strip's color from the window | Atoll | carried |
+| tests: Check the strip's color after animations | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
