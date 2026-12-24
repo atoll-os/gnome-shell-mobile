@@ -10,13 +10,15 @@ import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 // This script tests what the on-screen keyboard does to the popups of a window:
 // the handle below a text cursor stays with the cursor, also right above the
-// keys and while the window moves, and a menu that the keys would cover goes up.
+// keys and while the window moves, a bubble below the text opens above it when
+// the keys would cover it, and a menu that fits nowhere goes up over its label.
 
 export var METRICS = {};
 
-// A text field at the window's bottom edge. A tap on the label opens a
-// menu that is too high for the room below it.
-const CLIENT = `
+// A text field at the window's bottom edge. A tap on the upper label opens a
+// menu that is too high for the room below and above it, one on the lower label
+// opens and closes a bubble without a grab, as GTK's own with "Paste" is.
+const CLIENT = menuHeight => `
 imports.gi.versions.Gtk = '4.0';
 const {Gtk} = imports.gi;
 const app = new Gtk.Application({application_id: 'org.gnome.Shell.Test.KeyboardPopups'});
@@ -25,14 +27,26 @@ app.connect('activate', () => {
     const label = new Gtk.Label({label: 'menu', vexpand: true});
     const popover = new Gtk.Popover({
         position: Gtk.PositionType.BOTTOM,
-        child: new Gtk.Label({label: 'item', height_request: 280}),
+        child: new Gtk.Label({label: 'item', height_request: ${menuHeight}}),
     });
     popover.set_parent(label);
     const press = new Gtk.GestureClick();
     press.connect('released', () => popover.popup());
     label.add_controller(press);
     box.append(label);
-    box.append(new Gtk.TextView({top_margin: 8, bottom_margin: 8}));
+    const view = new Gtk.TextView({top_margin: 8, bottom_margin: 8});
+    const bubble = new Gtk.Popover({
+        position: Gtk.PositionType.BOTTOM,
+        autohide: false,
+        child: new Gtk.Label({label: 'bubble', height_request: 40}),
+    });
+    bubble.set_parent(view);
+    const button = new Gtk.Label({label: 'bubble', height_request: 60});
+    const toggle = new Gtk.GestureClick();
+    toggle.connect('released', () => bubble.visible ? bubble.popdown() : bubble.popup());
+    button.add_controller(toggle);
+    box.append(button);
+    box.append(view);
     const win = new Gtk.ApplicationWindow({application: app, title: 'popups', child: box});
     win.maximize();
     win.present();
@@ -68,9 +82,11 @@ export async function run() {
     Main.overview.hide();
     await Scripting.waitLeisure();
 
+    const {primaryMonitor} = Main.layoutManager;
+    const menuHeight = Math.round(primaryMonitor.height * 0.45);
     const launcher = new Gio.SubprocessLauncher();
     launcher.setenv('GDK_DEBUG', 'no-portals', true);
-    const client = launcher.spawnv(['gjs', '-c', CLIENT]);
+    const client = launcher.spawnv(['gjs', '-c', CLIENT(menuHeight)]);
     await until('Window', () => global.display.focus_window?.title === 'popups');
     await Scripting.sleep(1000);
 
@@ -129,11 +145,40 @@ export async function run() {
     if (apart)
         fail(`On the way the handle was moved by ${apart}`);
 
+    // A bubble may open above the text, and it is not to be under the keys. It
+    // follows the window as well, and has its place again once the keys are gone.
+    const end = popup => popup.y + popup.height + popup.translation_y;
+    const others = new Set(popups());
+    await tap(monitor.x + monitor.width / 2, bottom() - 66);
+    const bubble = popups().find(a => !others.has(a));
+    if (!bubble)
+        fail('No bubble');
+    if (end(bubble) > keys + 1)
+        fail(`The bubble ends at ${end(bubble)}, the keys begin at ${keys}`);
+
+    const bubbleId = global.stage.connect('after-paint', () => {
+        if (Math.abs(bubble.translation_y - actor.translation_y) > 0.5)
+            apart ??= `${bubble.translation_y} instead of ${actor.translation_y}`;
+    });
+    keyboard.close();
+    await Scripting.sleep(1000);
+    const area = window.get_work_area_current_monitor();
+    if (end(bubble) > area.y + area.height + 1)
+        fail(`Without the keys the bubble ends at ${end(bubble)}`);
+    keyboard.open();
+    await Scripting.sleep(1000);
+    global.stage.disconnect(bubbleId);
+    if (apart)
+        fail(`On the way the bubble was moved by ${apart}`);
+    if (end(bubble) > keys + 1)
+        fail(`With the keys back the bubble ends at ${end(bubble)}, they begin at ${keys}`);
+    await tap(monitor.x + monitor.width / 2, bottom() - 66);
+
     // A menu has the focus, and it is not to be under the keys
     await tap(monitor.x + monitor.width / 2, monitor.y + 200);
     keyboard.open();
     await Scripting.sleep(1000);
-    const menu = popups().find(a => a.height > 280);
+    const menu = popups().find(a => a.height > menuHeight);
     if (!menu)
         fail('No menu');
     if (menu.y + menu.height <= keys)
