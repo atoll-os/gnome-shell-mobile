@@ -475,6 +475,8 @@ export class Panel extends St.Widget {
         this.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);
 
         this._sessionStyle = null;
+        this._activitiesHidden = false;
+        this._activitiesLater = 0;
 
         this.statusArea = {};
 
@@ -578,6 +580,16 @@ export class Panel extends St.Widget {
         }
 
         const sideWidth = Math.max(0, (allocWidth - centerWidth + centerOffset) / 2);
+        let maxLeftWidth = Math.floor(sideWidth);
+        let maxRightWidth = Math.floor(sideWidth);
+
+        // With nothing in the center the sides share the whole width. The clock
+        // and the indicators come first, the workspaces have to fit beside them
+        if (centerWidth === 0) {
+            maxRightWidth = Math.min(rightNaturalWidth, allocWidth);
+            maxLeftWidth = allocWidth - maxRightWidth;
+        }
+        this._updateActivitiesFit(leftNaturalWidth, maxLeftWidth);
 
         const childBox = new Clutter.ActorBox();
 
@@ -585,12 +597,12 @@ export class Panel extends St.Widget {
         childBox.y2 = allocHeight;
         if (this.get_text_direction() === Clutter.TextDirection.RTL) {
             childBox.x1 = Math.max(
-                allocWidth - Math.min(Math.floor(sideWidth), leftNaturalWidth),
+                allocWidth - Math.min(maxLeftWidth, leftNaturalWidth),
                 0);
             childBox.x2 = allocWidth;
         } else {
             childBox.x1 = 0;
-            childBox.x2 = Math.min(Math.floor(sideWidth), leftNaturalWidth);
+            childBox.x2 = Math.min(maxLeftWidth, leftNaturalWidth);
         }
         this._leftBox.allocate(childBox);
 
@@ -604,14 +616,55 @@ export class Panel extends St.Widget {
         childBox.y2 = allocHeight;
         if (this.get_text_direction() === Clutter.TextDirection.RTL) {
             childBox.x1 = 0;
-            childBox.x2 = Math.min(Math.floor(sideWidth), rightNaturalWidth);
+            childBox.x2 = Math.min(maxRightWidth, rightNaturalWidth);
         } else {
             childBox.x1 = Math.max(
-                allocWidth - Math.min(Math.floor(sideWidth), rightNaturalWidth),
+                allocWidth - Math.min(maxRightWidth, rightNaturalWidth),
                 0);
             childBox.x2 = allocWidth;
         }
         this._rightBox.allocate(childBox);
+    }
+
+    /**
+     * Leaves the workspaces out where the left side has no room for them, for
+     * example on a phone with large text. Without this they push the clock onto
+     * the indicators.
+     *
+     * @param {number} naturalWidth - of the left side, as it is
+     * @param {number} maxWidth - the room for it
+     */
+    _updateActivitiesFit(naturalWidth, maxWidth) {
+        const container = this.statusArea.activities?.container;
+        if (container?.get_parent() !== this._leftBox)
+            return;
+
+        // Not in this session mode
+        if (!container.visible && !this._activitiesHidden)
+            return;
+
+        const [, activitiesWidth] = container.get_preferred_width(-1);
+        const width = this._activitiesHidden
+            ? naturalWidth + activitiesWidth : naturalWidth;
+        if (width > maxWidth === this._activitiesHidden || this._activitiesLater)
+            return;
+
+        // Not from within the allocation
+        const laters = global.compositor.get_laters();
+        this._activitiesLater = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._activitiesLater = 0;
+            this._activitiesHidden = !this._activitiesHidden;
+            container.visible = !this._activitiesHidden;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _cancelActivitiesFit() {
+        if (this._activitiesLater) {
+            global.compositor.get_laters().remove(this._activitiesLater);
+            this._activitiesLater = 0;
+        }
+        this._activitiesHidden = false;
     }
 
     _onWindowDragGestureRecognize() {
@@ -691,6 +744,7 @@ export class Panel extends St.Widget {
 
     _updatePanel() {
         const panel = Main.sessionMode.panel;
+        this._cancelActivitiesFit();
         this._hideIndicators();
         this._updateBox(panel.left, this._leftBox);
         this._updateBox(panel.center, this._centerBox);
