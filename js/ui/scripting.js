@@ -305,8 +305,10 @@ async function _runPerfScript(scriptModule, outputFile) {
 
     try {
         const perfHelper = await _getPerfHelper();
+        // Not with a call that blocks: the helper closes its windows first, and
+        // with Vulkan that waits for an answer of the compositor, the shell
         if (perfHelper._autoExit)
-            perfHelper.ExitSync();
+            await perfHelper.ExitAsync();
     } catch (err) {
         logError(err, 'Failed to exit helper');
         Meta.exit(Meta.ExitCode.ERROR);

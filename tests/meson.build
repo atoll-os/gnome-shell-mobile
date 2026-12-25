@@ -215,6 +215,12 @@ shell_tests = [
     'options': ['--hotplug'],
   },
   {
+    'name': 'perfHelperExit',
+    'env': {
+      'GSK_RENDERER': 'vulkan',
+    },
+  },
+  {
     'name': 'dateMenuColumns',
     'options': ['--hotplug'],
   },
