@@ -211,6 +211,10 @@ shell_tests = [
     'options': ['--hotplug'],
   },
   {
+    'name': 'topBarFit',
+    'options': ['--hotplug'],
+  },
+  {
     'name': 'dateMenuColumns',
     'options': ['--hotplug'],
   },
