@@ -84,6 +84,8 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | tests: Check the strip's color after animations | Atoll | carried |
 | panel: Keep the clock off the indicators | Atoll | carried |
 | tests: Check the top bar of a narrow screen | Atoll | carried |
+| scripting: Do not block while the test helper exits | Atoll | carried |
+| layout: Let go of a closed window | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
