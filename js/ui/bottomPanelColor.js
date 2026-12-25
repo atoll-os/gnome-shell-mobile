@@ -87,7 +87,9 @@ export class BottomPanelColor {
         if (!window)
             return;
 
+        this._window?.disconnectObject(this);
         this._window = window;
+        this._window.connectObject('unmanaged', () => (this._window = null), this);
         this._actor = window.get_compositor_private();
         this._actor?.connectObject(
             'damaged', () => this._queueSample(),
@@ -121,7 +123,7 @@ export class BottomPanelColor {
 
     // Whether the window is on the screen and ends where the strip begins
     _canSample() {
-        if (!this._actor?.mapped || !this._box.mapped || this._box.height === 0 || Main.keyboard.visible)
+        if (!this._window || !this._actor?.mapped || !this._box.mapped || this._box.height === 0 || Main.keyboard.visible)
             return false;
 
         const frame = this._window.get_frame_rect();

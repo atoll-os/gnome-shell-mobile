@@ -163,5 +163,10 @@ export async function run() {
     await until(() => color(workspace._bottomPanelBox) === edge,
         () => `The strip of the card is ${color(workspace._bottomPanelBox)}, not ${edge}`);
 
+    // The last app is closed: no other one takes its place
+    await Scripting.destroyTestWindows();
+    await until(() => global.get_window_actors().length === 0, () => 'The windows are still there');
+    await until(() => stripColor._window === null, () => 'A closed window is kept');
+
     touch.run_dispose();
 }
