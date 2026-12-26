@@ -43,7 +43,7 @@ const KEY_SIZE = 12;
 const KEY_RELEASE_TIMEOUT = 50;
 
 const PROBE_FONT_SIZE = 100;
-// Room left at each side of a label that is made to fit
+// Room left at each side of a label
 const LABEL_MARGIN = 2;
 
 // How far a finger on the space bar moves for the text cursor's next step
@@ -206,7 +206,7 @@ function fitLabels(keys) {
         probe.ensure_style();
     };
     // How much of a key's label has room on it, 1 for all of it
-    const getRoom = ({button, width, height}, margin) => {
+    const getRoom = ({button, width, height}) => {
         const {clutterText} = probes.get(button.style_class);
         const box = button.get_theme_node().get_content_box(
             new Clutter.ActorBox({x1: 0, y1: 0, x2: width, y2: height}));
@@ -215,11 +215,11 @@ function fitLabels(keys) {
         const [, labelWidth] = clutterText.get_preferred_width(-1);
         const [, labelHeight] = clutterText.get_preferred_height(-1);
         return Math.min(1,
-            box.get_width() / (labelWidth + 2 * margin),
+            box.get_width() / (labelWidth + 2 * LABEL_MARGIN),
             box.get_height() / labelHeight);
     };
 
-    const rooms = keys.map(key => getRoom(key, 0));
+    const rooms = keys.map(getRoom);
     let room = Math.min(...rooms);
     // The others fit when these do
     const tightKeys = keys.filter((_, i) => rooms[i] < room * 1.2);
@@ -232,13 +232,12 @@ function fitLabels(keys) {
                 Math.ceil(PROBE_FONT_SIZE * room * height / getHeight(probe))));
         }
 
-        // Text does not get smaller evenly, and there is the margin, so see
-        // what comes out
+        // Text does not get smaller evenly, so see what comes out
         do {
             for (const [styleClass, probe] of probes)
                 setFontSize(probe, sizes.get(styleClass));
 
-            room = Math.min(...tightKeys.map(key => getRoom(key, LABEL_MARGIN)));
+            room = Math.min(...tightKeys.map(getRoom));
             if (room < 1)
                 sizes.forEach((size, styleClass) => sizes.set(styleClass, Math.max(1, size - 1)));
         } while (room < 1 && Math.max(...sizes.values()) > 1);
