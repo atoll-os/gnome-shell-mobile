@@ -53,6 +53,8 @@ export async function run() {
     let monitor = MetaTest.TestMonitor.new(global.context, ...SIZES[0], 60.0);
     await Scripting.waitLeisure();
     Main.overview.hide();
+    // The keyboard closes with the overview, also when that is only on its way
+    await Scripting.waitLeisure();
 
     const failures = [];
     const check = (what, buttons, count) => {
@@ -107,7 +109,7 @@ export async function run() {
                     heights.push(height);
                     first[level] ??= {height, keyboard: keyboard.height};
                     if (height < first[level].height)
-                        failures.push(`${what}, ${level}: the letters got smaller`);
+                        failures.push(`${what}, ${level}: the letters got smaller, ${height} from ${first[level].height} px`);
                     if (keyboard.height > first[level].keyboard)
                         failures.push(`${what}, ${level}: the keyboard got higher`);
                 }
