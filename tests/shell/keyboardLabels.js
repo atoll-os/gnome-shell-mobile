@@ -108,7 +108,8 @@ export async function run() {
                     const {height} = labels.find(({label}) => [...label].length === 1);
                     heights.push(height);
                     first[level] ??= {height, keyboard: keyboard.height};
-                    if (height < first[level].height)
+                    // A size that is made to fit is in whole pixels, the theme's is not
+                    if (height < first[level].height - 1)
                         failures.push(`${what}, ${level}: the letters got smaller, ${height} from ${first[level].height} px`);
                     if (keyboard.height > first[level].keyboard)
                         failures.push(`${what}, ${level}: the keyboard got higher`);
