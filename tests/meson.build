@@ -146,6 +146,10 @@ shell_tests = [
     'name': 'keyboardTerminal',
   },
   {
+    'name': 'keyboardLabels',
+    'options': ['--hotplug'],
+  },
+  {
     'name': 'keyboardClients',
   },
   {
