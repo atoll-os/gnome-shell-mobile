@@ -42,6 +42,10 @@ const KEY_SIZE = 12;
 
 const KEY_RELEASE_TIMEOUT = 50;
 
+const PROBE_FONT_SIZE = 100;
+// Room left at each side of a label that is made to fit
+const LABEL_MARGIN = 2;
+
 // How far a finger on the space bar moves for the text cursor's next step
 const CURSOR_STEP = 10;
 
@@ -168,20 +172,154 @@ function smallestCommons(arr) {
     return candidate;
 }
 
-const KeyContainer = GObject.registerClass(
-class KeyContainer extends St.Widget {
-    _init(keyContainerGesture) {
-        const gridLayout = new Clutter.GridLayout({
-            orientation: Clutter.Orientation.HORIZONTAL,
-            column_homogeneous: true,
-            row_homogeneous: true,
+/**
+ * Gives the labels of some keys one font size: the theme's, or the largest
+ * smaller one with which none of them is cut. The theme's follows the text
+ * scaling, the size of the keys does not.
+ *
+ * @param {{button: St.Button, width: number, height: number}[]} keys - buttons
+ *   with a label, and the size they get
+ */
+function fitLabels(keys) {
+    if (keys.some(({width, height}) => width <= 0 || height <= 0))
+        return;
+
+    // Labels to measure with, one for each style: the buttons may have a font
+    // size from here already
+    const probes = new Map();
+    for (const {button} of keys) {
+        if (probes.has(button.style_class))
+            continue;
+
+        const probe = new St.Label({
+            style_class: button.style_class,
+            visible: false,
         });
+        button.get_parent().add_child(probe);
+        probe.ensure_style();
+        probes.set(button.style_class, probe);
+    }
+
+    const getHeight = probe => probe.clutter_text.get_preferred_height(-1)[1];
+    const setFontSize = (probe, size) => {
+        probe.style = `font-size: ${size}px;`;
+        probe.ensure_style();
+    };
+    // How much of a key's label has room on it, 1 for all of it
+    const getRoom = ({button, width, height}, margin) => {
+        const {clutterText} = probes.get(button.style_class);
+        const box = button.get_theme_node().get_content_box(
+            new Clutter.ActorBox({x1: 0, y1: 0, x2: width, y2: height}));
+
+        clutterText.text = button.label;
+        const [, labelWidth] = clutterText.get_preferred_width(-1);
+        const [, labelHeight] = clutterText.get_preferred_height(-1);
+        return Math.min(1,
+            box.get_width() / (labelWidth + 2 * margin),
+            box.get_height() / labelHeight);
+    };
+
+    const rooms = keys.map(key => getRoom(key, 0));
+    let room = Math.min(...rooms);
+    // The others fit when these do
+    const tightKeys = keys.filter((_, i) => rooms[i] < room * 1.2);
+    const sizes = new Map();
+    if (room < 1) {
+        for (const [styleClass, probe] of probes) {
+            const height = getHeight(probe);
+            setFontSize(probe, PROBE_FONT_SIZE);
+            sizes.set(styleClass, Math.max(1,
+                Math.ceil(PROBE_FONT_SIZE * room * height / getHeight(probe))));
+        }
+
+        // Text does not get smaller evenly, and there is the margin, so see
+        // what comes out
+        do {
+            for (const [styleClass, probe] of probes)
+                setFontSize(probe, sizes.get(styleClass));
+
+            room = Math.min(...tightKeys.map(key => getRoom(key, LABEL_MARGIN)));
+            if (room < 1)
+                sizes.forEach((size, styleClass) => sizes.set(styleClass, Math.max(1, size - 1)));
+        } while (room < 1 && Math.max(...sizes.values()) > 1);
+    }
+
+    for (const {button} of keys) {
+        const size = sizes.get(button.style_class);
+        button.style = size ? `font-size: ${size}px;` : null;
+        button.ensure_style();
+    }
+    probes.forEach(probe => probe.destroy());
+}
+
+// Keys of a common size, whose labels fit on them
+const KeyGrid = GObject.registerClass(
+class KeyGrid extends St.Widget {
+    _init(params) {
         super._init({
-            layout_manager: gridLayout,
+            layout_manager: new Clutter.GridLayout({
+                orientation: Clutter.Orientation.HORIZONTAL,
+                column_homogeneous: true,
+                row_homogeneous: true,
+            }),
             x_expand: true,
             y_expand: true,
+            ...params,
         });
-        this._gridLayout = gridLayout;
+
+        this._fitLaterId = 0;
+        this.connect('style-changed', () => this._fitLater());
+        this.connect('notify::allocation', () => this._fitLater());
+        this.connect('destroy', () => {
+            if (this._fitLaterId)
+                global.compositor.get_laters().remove(this._fitLaterId);
+            this._fitLaterId = 0;
+        });
+    }
+
+    // Not at once, as this can come in the middle of a layout
+    _fitLater() {
+        if (this._fitLaterId)
+            return;
+
+        this._fitLaterId = global.compositor.get_laters().add(
+            Meta.LaterType.BEFORE_REDRAW, () => {
+                this._fitLaterId = 0;
+                // Negative before the first layout
+                const [width, height] = this.allocation.get_size();
+                if (this.mapped && width > 0 && height > 0)
+                    this.fitLabels(width, height);
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    // The keys take the size they get, whatever is on them: large text makes
+    // no large keyboard
+    vfunc_get_preferred_width(_forHeight) {
+        return [0, 0];
+    }
+
+    vfunc_get_preferred_height(_forWidth) {
+        return [0, 0];
+    }
+
+    // The size of a key's button in a cell of the grid
+    _getButtonSize(key, cellWidth, cellHeight) {
+        const box = key.get_theme_node().get_content_box(new Clutter.ActorBox({
+            x1: 0,
+            y1: 0,
+            x2: Math.floor(cellWidth),
+            y2: Math.floor(cellHeight),
+        }));
+        return {width: box.get_width(), height: box.get_height()};
+    }
+});
+
+const KeyContainer = GObject.registerClass(
+class KeyContainer extends KeyGrid {
+    _init(keyContainerGesture) {
+        super._init();
+        this._gridLayout = this.layout_manager;
         this._nRows = 0;
         this._nCols = 0;
         this._maxNCols = 0;
@@ -193,6 +331,55 @@ class KeyContainer extends St.Widget {
         this._rowSizes = [];
 
         this._keyContainerGesture = keyContainerGesture;
+
+        // The levels of a layout have the same place, and one font size
+        this._levels = [this];
+        this._fit = {};
+    }
+
+    static joinLevels(levels) {
+        const fit = {};
+        for (const level of levels) {
+            level._levels = levels;
+            level._fit = fit;
+        }
+    }
+
+    fitLabels(gridWidth, gridHeight) {
+        // Every level comes here when it is first shown. The theme node is
+        // the same one until the theme or the text scaling changes.
+        const fit = {gridWidth, gridHeight, themeNode: this.get_theme_node()};
+        if (Object.keys(fit).every(name => fit[name] === this._fit[name]))
+            return;
+        Object.assign(this._fit, fit);
+
+        const groups = {letter: [], word: [], levelSwitch: [], space: []};
+        for (const level of this._levels) {
+            for (const {key, width, height} of level._getKeySizes(gridWidth, gridHeight)) {
+                const button = key.keyButton;
+                if (!button.label)
+                    continue;
+
+                let group = 'word';
+                if (button.has_style_class_name('space-key'))
+                    group = 'space';
+                else if (button.has_style_class_name('action-levelSwitch'))
+                    group = 'levelSwitch';
+                else if ([...button.label].length === 1)
+                    group = 'letter';
+                groups[group].push({button, width, height});
+            }
+        }
+        Object.values(groups).forEach(fitLabels);
+    }
+
+    _getKeySizes(gridWidth, gridHeight) {
+        return this._rows.flatMap((row, i) => row.map(([key, , , width, height]) => ({
+            key,
+            ...this._getButtonSize(key,
+                gridWidth * width / this._rowSizes[i],
+                gridHeight * height / this._nRows),
+        })));
     }
 
     appendRow() {
@@ -627,12 +814,18 @@ const Key = GObject.registerClass({
 
             key.extendedKey = extendedKey;
             this._extendedKeyboard.add_child(key);
-
-            key.set_size(...this.keyButton.allocation.get_size());
-            this.keyButton.connect('notify::allocation',
-                () => key.set_size(...this.keyButton.allocation.get_size()));
         }
         this._boxPointer.bin.add_child(this._extendedKeyboard);
+
+        const sync = () => {
+            const [width, height] = this.keyButton.allocation.get_size();
+            const buttons = this._extendedKeyboard.get_children();
+            buttons.forEach(button => button.set_size(width, height));
+            fitLabels(buttons.map(button => ({button, width, height})));
+        };
+        this.keyButton.connect('notify::allocation', sync);
+        this._extendedKeyboard.connect('style-changed', sync);
+        sync();
     }
 
     get subkeys() {
@@ -777,6 +970,35 @@ class FocusTracker extends Signals.EventEmitter {
         }
     }
 }
+
+const EmojiPage = GObject.registerClass(
+class EmojiPage extends KeyGrid {
+    _init(nCols, nRows) {
+        super._init({style_class: 'emoji-page'});
+        this._nCols = nCols;
+        this._nRows = nRows;
+        this._keys = [];
+
+        /* Set an expander actor so all proportions are right despite the page
+         * not having all rows/cols filled in.
+         */
+        this.layout_manager.attach(new Clutter.Actor(), 0, 0, nCols, nRows);
+    }
+
+    appendKey(key) {
+        const n = this._keys.push(key) - 1;
+        this.layout_manager.attach(key,
+            n % this._nCols, Math.floor(n / this._nCols), 1, 1);
+    }
+
+    fitLabels(gridWidth, gridHeight) {
+        fitLabels(this._keys.map(key => ({
+            button: key.keyButton,
+            ...this._getButtonSize(key,
+                gridWidth / this._nCols, gridHeight / this._nRows),
+        })));
+    }
+});
 
 const EmojiPager = GObject.registerClass({
     Properties: {
@@ -961,43 +1183,13 @@ const EmojiPager = GObject.registerClass({
     }
 
     _generatePanel(nPage) {
-        const gridLayout = new Clutter.GridLayout({
-            orientation: Clutter.Orientation.HORIZONTAL,
-            column_homogeneous: true,
-            row_homogeneous: true,
-        });
-        const panel = new St.Widget({
-            layout_manager: gridLayout,
-            style_class: 'emoji-page',
-            x_expand: true,
-            y_expand: true,
-        });
-
-        /* Set an expander actor so all proportions are right despite the panel
-         * not having all rows/cols filled in.
-         */
-        const expander = new Clutter.Actor();
-        gridLayout.attach(expander, 0, 0, this._nCols, this._nRows);
-
-        const page = this._pages[nPage];
-        let col = 0;
-        let row = 0;
-
-        for (let i = 0; i < page.pageKeys.length; i++) {
-            const modelKey = page.pageKeys[i];
-            const key = new Key({commitString: modelKey.label}, modelKey.variants);
-
+        const panel = new EmojiPage(this._nCols, this._nRows);
+        for (const {label, variants} of this._pages[nPage].pageKeys) {
+            const key = new Key({commitString: label}, variants);
             key.connect('commit', (actor, str) => {
                 this.emit('emoji', str);
             });
-
-            gridLayout.attach(key, col, row, 1, 1);
-
-            col++;
-            if (col >= this._nCols) {
-                col = 0;
-                row++;
-            }
+            panel.appendKey(key);
         }
 
         return panel;
@@ -1143,8 +1335,10 @@ const EmojiSelection = GObject.registerClass({
     }
 
     _updateIndicatorPosition() {
-        this._pageIndicator.setCurrentPosition(this._curPage -
-            this._emojiPager.delta / this._emojiPager.width);
+        // The pager has no width before it is shown
+        const {delta, width} = this._emojiPager;
+        this._pageIndicator.setCurrentPosition(
+            this._curPage - (delta ? delta / width : 0));
     }
 
     _findSection(emoji) {
@@ -1959,8 +2153,13 @@ export const Keyboard = GObject.registerClass({
             layout.add_child(levelLayout);
             levelLayout.hide();
         });
+        const levels = Object.values(layers);
+        KeyContainer.joinLevels(levels);
 
         this._aspectContainer.add_child(layout);
+        // Right from the start if the keys take the place of others
+        if (this._currentPage?.has_allocation())
+            levels[0].fitLabels(...this._currentPage.allocation.get_size());
         this._currentLayout?.destroy();
         this._currentLayout = layout;
         this._layers = layers;
