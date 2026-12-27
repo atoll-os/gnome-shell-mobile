@@ -184,9 +184,10 @@ export class Overview extends Signals.EventEmitter {
     _sessionUpdated() {
         const {hasOverview} = Main.sessionMode;
 
-        if (this._visible && !hasOverview) {
-            this._wasVisible = true;
+        // Once it is a dummy, show() and hide() say what the unlock brings
+        if (this._visible && !hasOverview && !this.isDummy) {
             this.hide();
+            this._wasVisible = true;
         }
 
         this.isDummy = !hasOverview;
@@ -682,13 +683,17 @@ export class Overview extends Signals.EventEmitter {
 
     // show:
     //
-    // Animates the overview visible and grabs mouse and keyboard input
+    // Animates the overview visible and grabs mouse and keyboard input.
+    // Where there is no overview (the lock screen), it shows once there is
+    // one again, unless hide() is called before
     show(state = OverviewControls.ControlsState.WINDOW_PICKER) {
         if (state === OverviewControls.ControlsState.HIDDEN)
             throw new Error('Invalid state, use hide() to hide');
 
-        if (this.isDummy)
+        if (this.isDummy) {
+            this._wasVisible = true;
             return;
+        }
         if (this._shown)
             return;
         this._shown = true;
@@ -734,10 +739,13 @@ export class Overview extends Signals.EventEmitter {
 
     // hide:
     //
-    // Reverses the effect of show()
+    // Reverses the effect of show(), also of one that waits for the unlock:
+    // a window that opened on the lock screen is not covered after it
     hide() {
-        if (this.isDummy)
+        if (this.isDummy) {
+            delete this._wasVisible;
             return;
+        }
 
         if (!this._shown)
             return;
@@ -823,11 +831,6 @@ export class Overview extends Signals.EventEmitter {
      * unlock, as an overview that was open when the screen locked comes back.
      */
     showAfterHeldStartup() {
-        if (this.isDummy) {
-            this._wasVisible = true;
-            return;
-        }
-
         this.show(Main.layoutManager.size_class === LayoutManager.SizeClass.XSMALL
             ? OverviewControls.ControlsState.APP_GRID
             : OverviewControls.ControlsState.WINDOW_PICKER);

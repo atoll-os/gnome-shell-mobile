@@ -143,6 +143,9 @@ shell_tests = [
     'name': 'windowOpensFromOverview',
   },
   {
+    'name': 'windowOpensWhileLocked',
+  },
+  {
     'name': 'keyboardTerminal',
   },
   {
