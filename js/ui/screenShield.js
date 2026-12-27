@@ -152,6 +152,10 @@ export class ScreenShield extends Signals.EventEmitter {
         this._activationTime = 0;
         this._becameActiveId = 0;
         this._lockTimeoutId = 0;
+        this._fadeTimeoutId = 0;
+        this._waitForInput = false;
+        this._inputFilterId = 0;
+        this._acceleratorId = 0;
         this._lockScheduledAt = 0;
         this._lockDueAt = 0;
 
@@ -357,6 +361,7 @@ export class ScreenShield extends Signals.EventEmitter {
     _setLocked(locked) {
         const prevIsLocked = this._isLocked;
         this._isLocked = locked;
+        this._stopWaitingForInput();
 
         if (prevIsLocked !== this._isLocked) {
             this._syncOverlayWindows();
@@ -610,11 +615,73 @@ export class ScreenShield extends Signals.EventEmitter {
             }
 
             this._scheduleLock(lockDelay * 1000);
+            this._waitForInput = true;
             if (!this._isActive)
                 this.activate(true);
+        } else if (this._waitForInput) {
+            this._showUntilInput();
         } else {
             this._wakeUpScreenForUser();
         }
+    }
+
+    // The system woke up within the lock delay, and nothing says what ended the
+    // suspend: the power key, whose press may get lost, or a call or a timer
+    // with nobody there. So show the lock screen, not locked, and go back to
+    // the session with the first input. Without any the delay runs out
+    _showUntilInput() {
+        this._lockIfDue();
+        if (this._lockTimeoutId === 0) {
+            // Locked by now, or not to be locked at all
+            this._wakeUpScreenForUser();
+            return;
+        }
+
+        // The timeout stood still during the suspend
+        GLib.source_remove(this._lockTimeoutId);
+        this._startLockTimeout((this._lockDueAt - GLib.get_real_time()) / 1000);
+
+        if (this._inputFilterId === 0) {
+            const types = [
+                Clutter.EventType.KEY_PRESS,
+                Clutter.EventType.BUTTON_PRESS,
+                Clutter.EventType.TOUCH_BEGIN,
+            ];
+            this._inputFilterId = Clutter.Event.add_filter(null, event => {
+                if (types.includes(event.type()))
+                    this._onUserBecameActive();
+                return Clutter.EVENT_PROPAGATE;
+            });
+            // Keys with a grab, such as the power key, do not get to the filter
+            this._acceleratorId = global.display.connect('accelerator-activated',
+                () => this._onUserBecameActive());
+        }
+
+        // Otherwise lit once it is shown
+        if (this._lockScreenState === MessageTray.State.SHOWN)
+            this._lightUntilInput();
+    }
+
+    _lightUntilInput() {
+        // The screen may not have gone off yet
+        this._cancelFade();
+        this._setActive(true);
+
+        this._longLightbox.lightOff();
+        this._shortLightbox.lightOff();
+        this.emit('wake-up-screen');
+    }
+
+    _stopWaitingForInput() {
+        this._waitForInput = false;
+
+        if (this._inputFilterId === 0)
+            return;
+
+        Clutter.Event.remove_filter(this._inputFilterId);
+        this._inputFilterId = 0;
+        global.display.disconnect(this._acceleratorId);
+        this._acceleratorId = 0;
     }
 
     _scheduleLock(timeout) {
@@ -623,6 +690,10 @@ export class ScreenShield extends Signals.EventEmitter {
 
         this._lockScheduledAt = GLib.get_real_time();
         this._lockDueAt = this._lockScheduledAt + timeout * 1000;
+        this._startLockTimeout(timeout);
+    }
+
+    _startLockTimeout(timeout) {
         this._lockTimeoutId = GLib.timeout_add_once(
             GLib.PRIORITY_DEFAULT,
             timeout,
@@ -681,7 +752,26 @@ export class ScreenShield extends Signals.EventEmitter {
         lightbox.lightOn(time);
 
         if (this._becameActiveId === 0)
-            this._becameActiveId = this.idleMonitor.add_user_active_watch(this._onUserBecameActive.bind(this));
+            this._becameActiveId = this.idleMonitor.add_user_active_watch(this._onIdleMonitorActive.bind(this));
+    }
+
+    _cancelFade() {
+        if (this._fadeTimeoutId === 0)
+            return;
+
+        GLib.source_remove(this._fadeTimeoutId);
+        this._fadeTimeoutId = 0;
+    }
+
+    _onIdleMonitorActive() {
+        // Mutter resets the idle time at the end of a suspend, with or without
+        // a user
+        if (this._waitForInput) {
+            this._becameActiveId = 0;
+            return;
+        }
+
+        this._onUserBecameActive();
     }
 
     _onUserBecameActive() {
@@ -701,6 +791,7 @@ export class ScreenShield extends Signals.EventEmitter {
 
         this.idleMonitor.remove_watch(this._becameActiveId);
         this._becameActiveId = 0;
+        this._stopWaitingForInput();
 
         this._lockIfDue();
 
@@ -848,13 +939,18 @@ export class ScreenShield extends Signals.EventEmitter {
 
         this._lockScreenState = MessageTray.State.SHOWN;
 
-        if (params.fadeToBlack && params.animateFade) {
+        if (this._inputFilterId !== 0) {
+            // The system was suspended and is back already
+            this._lightUntilInput();
+        } else if (params.fadeToBlack && params.animateFade) {
             // Take a beat
 
-            const id = GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, MANUAL_FADE_TIME, () => {
+            this._cancelFade();
+            this._fadeTimeoutId = GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, MANUAL_FADE_TIME, () => {
+                this._fadeTimeoutId = 0;
                 this._activateFade(this._shortLightbox, MANUAL_FADE_TIME);
             });
-            GLib.Source.set_name_by_id(id, '[gnome-shell] this._activateFade');
+            GLib.Source.set_name_by_id(this._fadeTimeoutId, '[gnome-shell] this._activateFade');
         } else {
             if (params.fadeToBlack)
                 this._activateFade(this._shortLightbox, 0);
@@ -982,6 +1078,8 @@ export class ScreenShield extends Signals.EventEmitter {
     }
 
     _completeDeactivate() {
+        this._cancelFade();
+
         if (this._dialog) {
             this._dialog.destroy();
             this._dialog = null;

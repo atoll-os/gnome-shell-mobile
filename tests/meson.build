@@ -149,6 +149,9 @@ shell_tests = [
     'name': 'lockBeforeWaking',
   },
   {
+    'name': 'resumeWithinLockDelay',
+  },
+  {
     'name': 'keyboardTerminal',
   },
   {
