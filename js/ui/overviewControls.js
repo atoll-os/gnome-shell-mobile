@@ -354,7 +354,7 @@ export const OverviewAdjustment = GObject.registerClass({
     _init(actor) {
         super._init({
             actor,
-            value: ControlsState.WINDOW_PICKER,
+            value: ControlsState.HIDDEN,
             lower: ControlsState.HIDDEN,
             upper: ControlsState.APP_GRID,
         });
