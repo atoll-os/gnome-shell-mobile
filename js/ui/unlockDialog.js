@@ -614,7 +614,7 @@ export const UnlockDialog = GObject.registerClass({
     _createEmergencyButton() {
         const button = new St.Button({
             style_class: 'emergency-call-button',
-            label: 'Emergency',
+            label: _('Emergency'),
             x_align: Clutter.ActorAlign.CENTER,
         });
         const callsApp = Shell.AppSystem.get_default().lookup_app('org.gnome.Calls.desktop');
