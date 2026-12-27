@@ -40,6 +40,15 @@ function getLabels(buttons) {
     });
 }
 
+async function waitFor(what, condition) {
+    for (let i = 0; i < 50 && !condition(); i++)
+        // eslint-disable-next-line no-await-in-loop
+        await Scripting.sleep(100);
+
+    if (!condition())
+        throw new Error(`Timed out waiting for ${what}`);
+}
+
 /**
  * run:
  */
@@ -138,6 +147,21 @@ export async function run() {
             }
         }
     }
+
+    // The text gets larger just as the keyboard closes
+    const keyboard = Main.keyboard._keyboard;
+    iface.set_double('text-scaling-factor', SCALES[0]);
+    await Scripting.sleep(400);
+    iface.set_double('text-scaling-factor', SCALES.at(-1));
+    keyboard.ensure_style();
+    keyboard.get_parent().hide();
+    await waitFor('the keyboard to close', () => !keyboard.mapped);
+    await Scripting.sleep(400);
+    keyboard.get_parent().show();
+    await waitFor('the keyboard to open', () => keyboard.mapped);
+    await Scripting.sleep(400);
+    check('Opened with larger text',
+        getKeys(keyboard._currentPage).map(key => key.keyButton), 25);
 
     iface.reset('text-scaling-factor');
     sources.reset('sources');

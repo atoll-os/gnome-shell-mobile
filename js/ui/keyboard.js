@@ -269,6 +269,8 @@ class KeyGrid extends St.Widget {
         this._fitLaterId = 0;
         this.connect('style-changed', () => this._fitLater());
         this.connect('notify::allocation', () => this._fitLater());
+        // What changes while the keyboard is closed is made up for as it opens
+        this.connect('notify::mapped', () => this._fitLater());
         this.connect('destroy', () => {
             if (this._fitLaterId)
                 global.compositor.get_laters().remove(this._fitLaterId);
