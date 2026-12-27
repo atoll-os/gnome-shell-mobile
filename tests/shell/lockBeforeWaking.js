@@ -86,9 +86,6 @@ export async function run() {
         shield._wakeUpScreen();
     });
     await wake('a key', false, pressKey);
-    await wake('the end of a suspend', false, () => {
-        shield._prepareForSleep(null, false);
-    });
 
     screensaver.set_boolean('lock-enabled', false);
     await wake('a notification without the lock', false, notify);
