@@ -4108,3 +4108,15 @@ msgstr "Systemklänge"
 #: js/ui/unlockDialog.js
 msgid "Use PIN"
 msgstr "PIN verwenden"
+
+#: js/ui/unlockDialog.js
+msgid "Emergency"
+msgstr "Notruf"
+
+#: js/ui/emergencyCallDialog.js
+msgid "Emergency Call"
+msgstr "Notruf"
+
+#: js/ui/emergencyCallDialog.js
+msgid "No emergency number is available"
+msgstr "Keine Notrufnummer verfügbar"
