@@ -204,8 +204,10 @@ export const UnlockDialog = GObject.registerClass({
             () => this._updateBackgroundEffects(), this);
 
         this._updateBackgrounds();
-        Main.layoutManager.connectObject('monitors-changed',
-            this._updateBackgrounds.bind(this), this);
+        Main.layoutManager.connectObject('monitors-changed', () => {
+            this._updateBackgrounds();
+            this._updatePromptOrientation();
+        }, this);
 
         this._userManager = AccountsService.UserManager.get_default();
         this._userName = GLib.get_user_name();
@@ -266,6 +268,14 @@ export const UnlockDialog = GObject.registerClass({
         });
         this._promptBox.set_pivot_point(0.5, 0.5);
         this._stack.add_child(this._promptBox);
+
+        // The prompt itself, with the input area below it or, on a phone lying
+        // on its side, next to it
+        this._promptColumn = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+        });
+        this._promptBox.add_child(this._promptColumn);
 
         this._promptBoxHidden = true;
         this._promptBoxHeight = 0;
@@ -484,8 +494,8 @@ export const UnlockDialog = GObject.registerClass({
             this._pinUnlockKeyboard.connect('show-full-keyboard',
                 () => this._showKeypad(false));
 
-            this._promptBox.add_child(pinEntryIndicator);
-            this._promptBox.add_child(this._authPrompt);
+            this._promptColumn.add_child(pinEntryIndicator);
+            this._promptColumn.add_child(this._authPrompt);
 
             // Auth mechanism selection (web login, passkey, ...); see the
             // matching upstream UI in 51's unlockDialog. TODO: placement
@@ -503,7 +513,7 @@ export const UnlockDialog = GObject.registerClass({
                 this._selectAuthMechanism(authMechanism);
                 this._authMenuButton.closeMenu();
             });
-            this._promptBox.add_child(this._authMenuButton);
+            this._promptColumn.add_child(this._authMenuButton);
 
             this._authIndicatorButton = new AuthMenuButton.AuthMenuButtonIndicator({
                 accessible_name: _('Background Authentication Methods'),
@@ -511,7 +521,7 @@ export const UnlockDialog = GObject.registerClass({
                 visible: false,
                 x_align: Clutter.ActorAlign.CENTER,
             });
-            this._promptBox.add_child(this._authIndicatorButton);
+            this._promptColumn.add_child(this._authIndicatorButton);
 
             this._promptBox.add_child(this._createInputArea());
 
@@ -532,6 +542,8 @@ export const UnlockDialog = GObject.registerClass({
             }
         }
 
+        this._updatePromptOrientation();
+
         const {verificationStatus} = this._authPrompt;
         switch (verificationStatus) {
         case AuthPromptStatus.NOT_VERIFYING:
@@ -543,6 +555,23 @@ export const UnlockDialog = GObject.registerClass({
         }
 
         this._updateAuthBlocked();
+    }
+
+    // On its side, a phone is not high enough for the prompt and the keypad below
+    // each other: the lower keys would be off the screen, and the buttons in their
+    // place under the on-screen keyboard
+    _updatePromptOrientation() {
+        const {primaryMonitor, size_class: sizeClass} = Main.layoutManager;
+        const sideBySide = sizeClass === SizeClass.XSMALL &&
+            primaryMonitor?.width > primaryMonitor?.height;
+
+        this._promptBox.orientation = sideBySide
+            ? Clutter.Orientation.HORIZONTAL
+            : Clutter.Orientation.VERTICAL;
+        this._promptBox.layout_manager.homogeneous = sideBySide;
+        this._promptBox.y_align = sideBySide
+            ? Clutter.ActorAlign.FILL
+            : Clutter.ActorAlign.END;
     }
 
     // Below the prompt: the PIN keypad and, in its place when a password is
@@ -572,7 +601,11 @@ export const UnlockDialog = GObject.registerClass({
         this._passwordEmergencyButton = this._createEmergencyButton();
         this._passwordActions.add_child(this._passwordEmergencyButton);
 
-        this._inputArea = new St.Widget({layout_manager: new Clutter.BinLayout()});
+        this._inputArea = new St.Widget({
+            style_class: 'unlock-dialog-input-area',
+            layout_manager: new Clutter.BinLayout(),
+            x_expand: true,
+        });
         this._inputArea.add_child(keypadBox);
         this._inputArea.add_child(this._passwordActions);
         return this._inputArea;

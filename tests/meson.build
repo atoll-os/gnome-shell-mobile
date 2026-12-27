@@ -149,6 +149,10 @@ shell_tests = [
     'name': 'keyboardTerminal',
   },
   {
+    'name': 'unlockPromptFits',
+    'options': ['--hotplug'],
+  },
+  {
     'name': 'keyboardLabels',
     'options': ['--hotplug'],
   },

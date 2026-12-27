@@ -96,6 +96,7 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | tests: Check the overview after an unlock | Atoll | carried |
 | tests: Let windowOpensFromOverview fail | Atoll | carried |
 | keyboard: Fit the labels as it opens | Atoll | carried |
+| unlockDialog: Keep the prompt on the screen | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
