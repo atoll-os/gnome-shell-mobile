@@ -42,6 +42,8 @@ $_gdm_dialog_width: 21em;
 #uiGroup.xsmall {
   .login-dialog-prompt-layout {
     width: 22em;
+    // a width is the least width too: with large text, more than the screen has
+    min-width: 0;
     spacing: 0px;
     margin-bottom: 10px;
 

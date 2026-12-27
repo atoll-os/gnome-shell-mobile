@@ -81,6 +81,19 @@
   }
 }
 
+// a phone on its side: four rows of keys and the button below them, under the panel
+#uiGroup.xsmall.horizontal {
+  .unlock-dialog-input-area {
+    margin-top: 46px;
+  }
+
+  .pin-unlock-keyboard .pin-button {
+    width: 52px;
+    height: 52px;
+    margin: 4px;
+  }
+}
+
 .pin-entry-indicator {
   margin-top: 12px;
 
