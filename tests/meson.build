@@ -146,6 +146,9 @@ shell_tests = [
     'name': 'windowOpensWhileLocked',
   },
   {
+    'name': 'lockBeforeWaking',
+  },
+  {
     'name': 'keyboardTerminal',
   },
   {

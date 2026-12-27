@@ -613,7 +613,7 @@ export class ScreenShield extends Signals.EventEmitter {
             if (!this._isActive)
                 this.activate(true);
         } else {
-            this._wakeUpScreen();
+            this._wakeUpScreenForUser();
         }
     }
 
@@ -865,7 +865,20 @@ export class ScreenShield extends Signals.EventEmitter {
         this.emit('lock-screen-shown');
     }
 
+    // Something wants to be seen, such as a notification: nobody may be there.
+    // Waking up a screen that is not locked yet (the lock delay) would leave
+    // it open, so that it gets locked first
     _wakeUpScreen() {
+        if (this.active && !this._isLocked && !this._isGreeter &&
+            this._lockScreenState !== MessageTray.State.HIDING &&
+            this._settings.get_boolean(LOCK_ENABLED_KEY))
+            this.lock(false);
+
+        this._wakeUpScreenForUser();
+    }
+
+    // Within the lock delay this goes back to the session without unlocking
+    _wakeUpScreenForUser() {
         if (!this.active)
             return; // already woken up, or not yet asleep
         this._onUserBecameActive();
