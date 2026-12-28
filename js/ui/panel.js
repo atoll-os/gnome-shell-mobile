@@ -528,6 +528,9 @@ export class Panel extends St.Widget {
         global.display.connectObject('workareas-changed',
             () => this.queue_relayout(),
             this);
+        Main.layoutManager.cutout.connectObject('changed',
+            () => this.queue_relayout(),
+            this);
         this._updatePanel();
     }
 
@@ -559,6 +562,13 @@ export class Panel extends St.Widget {
         return [0,  0];
     }
 
+    vfunc_get_preferred_height(forWidth) {
+        // Covers a camera hole above the windows
+        const {top} = Main.layoutManager.cutout.insets;
+        return super.vfunc_get_preferred_height(forWidth).map(
+            height => Math.max(height, top));
+    }
+
     vfunc_allocate(box) {
         this.set_allocation(box);
 
@@ -579,15 +589,28 @@ export class Panel extends St.Widget {
             centerOffset = 2 * (workArea.x - monitor.x) + workArea.width - monitor.width;
         }
 
+        // A camera hole at an end moves the content in, one in the middle keeps
+        // the left side off it. The indicators keep their width: too many of
+        // them are better behind the hole than off the screen
+        const room = Main.layoutManager.cutout.getTopBarRoom(allocWidth);
+        const rtl = this.get_text_direction() === Clutter.TextDirection.RTL;
+        const startInset = rtl ? allocWidth - room.right : room.left;
+        const endInset = rtl ? room.left : allocWidth - room.right;
+
         const sideWidth = Math.max(0, (allocWidth - centerWidth + centerOffset) / 2);
-        let maxLeftWidth = Math.floor(sideWidth);
-        let maxRightWidth = Math.floor(sideWidth);
+        let maxLeftWidth = Math.max(0, Math.floor(sideWidth) - startInset);
+        let maxRightWidth = Math.max(0, Math.floor(sideWidth) - endInset);
 
         // With nothing in the center the sides share the whole width. The clock
         // and the indicators come first, the workspaces have to fit beside them
         if (centerWidth === 0) {
-            maxRightWidth = Math.min(rightNaturalWidth, allocWidth);
-            maxLeftWidth = allocWidth - maxRightWidth;
+            const width = Math.max(0, allocWidth - startInset - endInset);
+            maxRightWidth = Math.min(rightNaturalWidth, width);
+            maxLeftWidth = width - maxRightWidth;
+            if (room.gap) {
+                const toGap = rtl ? allocWidth - room.gap[1] : room.gap[0];
+                maxLeftWidth = Math.min(maxLeftWidth, toGap - startInset);
+            }
         }
         this._updateActivitiesFit(leftNaturalWidth, maxLeftWidth);
 
@@ -595,14 +618,14 @@ export class Panel extends St.Widget {
 
         childBox.y1 = 0;
         childBox.y2 = allocHeight;
-        if (this.get_text_direction() === Clutter.TextDirection.RTL) {
+        if (rtl) {
             childBox.x1 = Math.max(
-                allocWidth - Math.min(maxLeftWidth, leftNaturalWidth),
+                allocWidth - startInset - Math.min(maxLeftWidth, leftNaturalWidth),
                 0);
-            childBox.x2 = allocWidth;
+            childBox.x2 = allocWidth - startInset;
         } else {
-            childBox.x1 = 0;
-            childBox.x2 = Math.min(maxLeftWidth, leftNaturalWidth);
+            childBox.x1 = startInset;
+            childBox.x2 = startInset + Math.min(maxLeftWidth, leftNaturalWidth);
         }
         this._leftBox.allocate(childBox);
 
@@ -614,14 +637,14 @@ export class Panel extends St.Widget {
 
         childBox.y1 = 0;
         childBox.y2 = allocHeight;
-        if (this.get_text_direction() === Clutter.TextDirection.RTL) {
-            childBox.x1 = 0;
-            childBox.x2 = Math.min(maxRightWidth, rightNaturalWidth);
+        if (rtl) {
+            childBox.x1 = endInset;
+            childBox.x2 = endInset + Math.min(maxRightWidth, rightNaturalWidth);
         } else {
             childBox.x1 = Math.max(
-                allocWidth - Math.min(maxRightWidth, rightNaturalWidth),
+                allocWidth - endInset - Math.min(maxRightWidth, rightNaturalWidth),
                 0);
-            childBox.x2 = allocWidth;
+            childBox.x2 = allocWidth - endInset;
         }
         this._rightBox.allocate(childBox);
     }
