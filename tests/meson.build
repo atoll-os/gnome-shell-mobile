@@ -232,6 +232,10 @@ shell_tests = [
     'options': ['--hotplug'],
   },
   {
+    'name': 'displayCutout',
+    'options': ['--hotplug'],
+  },
+  {
     'name': 'perfHelperExit',
     'env': {
       'GSK_RENDERER': 'vulkan',
