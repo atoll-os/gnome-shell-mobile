@@ -87,6 +87,12 @@ export class ScreenShield extends Signals.EventEmitter {
             can_focus: true,
             pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
             name: 'lockDialogGroup',
+            // The dialog is as wide as the screen, not as its widest
+            // content would like to be, such as a long title
+            layout_manager: new Clutter.BinLayout(),
+            // It is next to the windows shown on the lock screen, and above
+            // them: whatever sticks out of it would take their input
+            clip_to_allocation: true,
         });
 
         this.actor.add_child(this._lockScreenGroup);
