@@ -1,7 +1,9 @@
 /* eslint camelcase: ["error", { properties: "never", allow: ["^script_"] }] */
+import Clutter from 'gi://Clutter';
 
 import * as UserVerifier from 'resource:///org/gnome/shell/gdm/userVerifier.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as ScreenShield from 'resource:///org/gnome/shell/ui/screenShield.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
@@ -85,6 +87,61 @@ export async function run() {
     await waitForSlide(screenShield);
     console.assert(screenShield._showingOverlayWindows && overlayWindowGroup.translation_x === 0,
         'Expected the lock screen to slide over to the window');
+
+    // Content that would like to be wider than the screen, or has to be, does
+    // not make the dialog reach over the window next to it
+    const {width, height} = Main.layoutManager.primaryMonitor;
+    const windowActor = window.get_compositor_private();
+    const hasInput = () => {
+        const [x, y] = windowActor.get_transformed_position();
+        return windowActor.contains(global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE,
+            x + windowActor.width / 2, y + windowActor.height / 2));
+    };
+    const dialog = screenShield._dialog;
+    // As when the user wakes up the screen
+    screenShield._longLightbox.lightOff();
+    screenShield._shortLightbox.lightOff();
+    console.assert(hasInput(), 'Expected the window to get the input');
+    const addActor = params => {
+        const actor = new Clutter.Actor({height: 10, ...params});
+        dialog._clock.add_child(actor);
+        return actor;
+    };
+    // The second and later messages of a group ask for the width of their text
+    const addNotifications = () => {
+        const source = new MessageTray.Source({title: 'Test'});
+        Main.messageTray.add(source);
+        for (let i = 0; i < 2; i++) {
+            source.addNotification(new MessageTray.Notification({
+                source,
+                title: 'A long title '.repeat(20),
+            }));
+        }
+        return source;
+    };
+    for (const [what, add] of [
+        ['content that would like to be wide', () => addActor({min_width: 0, natural_width: width * 5})],
+        ['content that has to be wide', () => addActor({min_width: width * 1.5, natural_width: width * 1.5})],
+        ['two notifications with long titles', addNotifications],
+    ]) {
+        const wide = add();
+        // eslint-disable-next-line no-await-in-loop
+        await Scripting.sleep(300);
+        const dialogWidth = dialog.get_allocation_box().get_width();
+        console.assert(dialogWidth === width,
+            `Expected the dialog to be as wide as the screen with ${what}, not ${dialogWidth}`);
+        console.assert(hasInput(),
+            `Expected the window to get the input next to a dialog with ${what}`);
+        wide.destroy();
+    }
+
+    // Nor does anything that sticks out of the dialog
+    const beyond = new Clutter.Actor({reactive: true, x: width, width, height});
+    dialog.add_child(beyond);
+    await Scripting.sleep(200);
+    console.assert(hasInput(),
+        'Expected the window to get the input next to what sticks out of the dialog');
+    beyond.destroy();
 
     // Each of the conditions alone sends the window back behind the lock screen
     for (const [params, what] of [
