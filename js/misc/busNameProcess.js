@@ -35,6 +35,11 @@ export class BusNameProcess extends Signals.EventEmitter {
             () => this._setOwner(null));
     }
 
+    /** The unique name of the connection that owns the name, or null */
+    get owner() {
+        return this._owner;
+    }
+
     /** The process, 0 as long as it is not known */
     get pid() {
         return this._pid;

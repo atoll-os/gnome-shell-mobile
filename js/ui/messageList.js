@@ -13,7 +13,7 @@ import * as MessageTray from './messageTray.js';
 import * as Mpris from './mpris.js';
 
 import * as Util from '../misc/util.js';
-import {formatTimeSpan} from '../misc/dateUtils.js';
+import {formatTime, formatTimeSpan} from '../misc/dateUtils.js';
 import {logErrorUnlessCancelled} from '../misc/errorUtils.js';
 
 const MAX_NOTIFICATION_BUTTONS = 3;
@@ -336,9 +336,19 @@ class TimeLabel extends St.Label {
             this._updateText();
     }
 
+    // Show the time of day instead of how long ago it was
+    showTimeOfDay() {
+        this._timeOfDay = true;
+        this._updateText();
+    }
+
     _updateText() {
-        if (this._datetime)
-            this.text = formatTimeSpan(this._datetime);
+        if (!this._datetime)
+            return;
+
+        this.text = this._timeOfDay
+            ? formatTime(this._datetime, {timeOnly: true})
+            : formatTimeSpan(this._datetime);
     }
 
     vfunc_map() {
@@ -890,6 +900,24 @@ class NotificationMessage extends Message {
             this._activateWhenUnlocked(notification, () => notification.activate());
     }
 
+    // Whether this shows on the lock screen something to answer right there
+    get isLockScreenPrompt() {
+        return this._isLockScreenPrompt ?? false;
+    }
+
+    // Have the time and the buttons in sight, without expanding the message
+    // first, if one of them works on the lock screen
+    updateForLockScreen() {
+        const {notification} = this;
+        if (!notification?.actions.some(a => notification.canActivateWhenLocked(a)))
+            return;
+
+        this._isLockScreenPrompt = true;
+        this.add_style_class_name('lock-screen-prompt');
+        this._header.timeLabel.showTimeOfDay();
+        this.expand(false);
+    }
+
     // On the lock screen, a notification is opened, or its action run, only
     // once the user unlocked, if it is still there then
     _activateWhenUnlocked(notification, activate) {
@@ -938,7 +966,12 @@ class NotificationMessage extends Message {
 
         button.connect('clicked', () => {
             const {notification} = this;
-            if (notification)
+            if (!notification)
+                return;
+
+            if (notification.canActivateWhenLocked(action))
+                action.activate();
+            else
                 this._activateWhenUnlocked(notification, () => action.activate());
         });
 
@@ -1204,7 +1237,8 @@ export const NotificationMessageGroup = GObject.registerClass({
 
         this._notificationToMessage.forEach(message => {
             message.closeGesture.enabled = false;
-            message.unexpand(true);
+            if (!message.isLockScreenPrompt)
+                message.unexpand(true);
         });
         this._closeGesture.enabled = true;
 
@@ -1306,6 +1340,8 @@ export const NotificationMessageGroup = GObject.registerClass({
             this._nUrgent++;
 
         this._updateMessageDetailsForLockscreen(message);
+        if (this.isOnLockscreen)
+            message.updateForLockScreen();
 
         const wasExpanded = this.expanded;
         const item = new St.Bin({

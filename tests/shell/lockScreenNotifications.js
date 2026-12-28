@@ -9,7 +9,9 @@ import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 // This script tests that a notification tapped on the locked lock screen
 // opens only once the screen is unlocked, and not at all when the lock screen
-// goes back to the clock first or the notification goes away; and that the
+// goes back to the clock first or the notification goes away; that an action
+// waits for the unlock too, unless its notification lets it run while locked,
+// as those of a ringing alarm; and that the
 // screen locks when the session goes idle while the lock screen is up but the
 // screen not locked.
 
@@ -105,6 +107,39 @@ export async function run() {
     console.assert(activations === 0,
         'Expected a notification that went away to stay closed');
     message.destroy();
+
+    // An action waits like the notification, unless the notification says that
+    // it may run on the lock screen
+    for (const whenLocked of [false, true]) {
+        // eslint-disable-next-line no-await-in-loop
+        await lock(screenShield);
+        const source = new MessageTray.Source({title: 'Test'});
+        Main.messageTray.add(source);
+        const notification = new MessageTray.Notification({source, title: 'Test'});
+        let runs = 0;
+        const stop = notification.addAction('Stop', () => runs++);
+        notification.addAction('Other', () => {});
+        notification.canActivateWhenLocked = action => whenLocked && action === stop;
+        source.addNotification(notification);
+
+        message = new MessageList.NotificationMessage(notification);
+        message.updateForLockScreen();
+        console.assert(message.expanded === whenLocked,
+            'Expected only buttons that work on the lock screen to be in sight');
+        message._actions.get(stop).emit('clicked', 1);
+        // eslint-disable-next-line no-await-in-loop
+        await Scripting.waitLeisure();
+        console.assert(runs === (whenLocked ? 1 : 0),
+            `Expected the action to ${whenLocked ? 'run at once' : 'wait'}`);
+        console.assert(screenShield.locked, 'Expected the screen to stay locked');
+        const {_activePage: page, _promptBox: prompt} = screenShield._dialog;
+        console.assert((page === prompt) === !whenLocked,
+            'Expected only an action that waits to ask for the PIN');
+        // eslint-disable-next-line no-await-in-loop
+        await unlock(screenShield);
+        console.assert(runs === 1, 'Expected the action to have run once');
+        message.destroy();
+    }
 
     // The session going idle while the lock screen is up, but the screen not
     // locked (the screen saver only), arms the lock

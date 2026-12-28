@@ -5,6 +5,7 @@ import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 
 import * as Config from '../misc/config.js';
+import {BusNameProcess} from '../misc/busNameProcess.js';
 import {emitSignalToDestination} from '../misc/dbusUtils.js';
 import * as Main from './main.js';
 import * as MessageTray from './messageTray.js';
@@ -414,10 +415,23 @@ const PRIORITY_URGENCY_MAP = {
     urgent: MessageTray.Urgency.CRITICAL,
 };
 
+// What rings has to be stopped without the password: these actions of Clocks
+// run on the lock screen
+const CLOCKS_APP_ID = 'org.gnome.clocks';
+const CLOCKS_PROGRAM = '/usr/bin/gnome-clocks';
+const CLOCKS_LOCK_SCREEN_ACTIONS = [
+    'app.stop-alarm',
+    'app.snooze-alarm',
+    'app.stop-timer',
+    'app.extend-timer',
+];
+
 const GtkNotificationDaemonNotification = GObject.registerClass(
 class GtkNotificationDaemonNotification extends MessageTray.Notification {
-    constructor(source, id, notification) {
+    constructor(source, id, notification, isFromClocks = () => false) {
         super({source});
+        this._isFromClocks = isFromClocks;
+        this._lockScreenActions = new Set();
         this._serialized = GLib.Variant.new('a{sv}', notification);
         this.id = id;
 
@@ -446,9 +460,11 @@ class GtkNotificationDaemonNotification extends MessageTray.Notification {
 
         if (buttons) {
             buttons.deepUnpack().forEach(button => {
-                this.addAction(button.label.unpack(), () => {
+                const action = this.addAction(button.label.unpack(), () => {
                     this._onButtonClicked(button);
                 });
+                if (CLOCKS_LOCK_SCREEN_ACTIONS.includes(button.action.unpack()))
+                    this._lockScreenActions.add(action);
             });
         }
 
@@ -478,6 +494,10 @@ class GtkNotificationDaemonNotification extends MessageTray.Notification {
     _onButtonClicked(button) {
         const {action, target} = button;
         this._activateAction(action.unpack(), target);
+    }
+
+    canActivateWhenLocked(action) {
+        return this._lockScreenActions.has(action) && this._isFromClocks();
     }
 
     activate() {
@@ -591,6 +611,8 @@ const GtkNotificationsIface = loadInterfaceXML('org.gtk.Notifications');
 class GtkNotificationDaemon {
     constructor() {
         this._sources = {};
+        this._clocksProcess = new BusNameProcess(CLOCKS_APP_ID,
+            Gio.DBus.session, CLOCKS_PROGRAM);
 
         this._dbusImpl = Gio.DBusExportedObject.wrapJSObject(GtkNotificationsIface, this);
         this._dbusImpl.export(Gio.DBus.session, '/org/gtk/Notifications');
@@ -672,8 +694,18 @@ class GtkNotificationDaemon {
                 : null);
     }
 
+    // Any app can send a notification with the app id of Clocks. So the sender
+    // has to be the one that owns the name of Clocks on the bus, which is also
+    // where the action goes, and run the program of Clocks
+    _isFromClocks(appId, sender) {
+        return appId === CLOCKS_APP_ID &&
+            sender === this._clocksProcess.owner &&
+            this._clocksProcess.runsProgram;
+    }
+
     AddNotificationAsync(params, invocation) {
         const [appId, notificationId, notificationSerialized] = params;
+        const sender = invocation.get_sender();
 
         let source;
         try {
@@ -693,7 +725,8 @@ class GtkNotificationDaemon {
 
         const notification = new GtkNotificationDaemonNotification(source,
             notificationId,
-            notificationSerialized);
+            notificationSerialized,
+            () => this._isFromClocks(appId, sender));
         source.addNotification(notification);
 
         invocation.return_value(null);

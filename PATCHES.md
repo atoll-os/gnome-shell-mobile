@@ -100,6 +100,7 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | unlockDialog: Translate the emergency button | Atoll | carried |
 | screenShield: Lock before waking up the screen | Atoll | carried |
 | screenShield: Wait for input after a suspend | Atoll | carried |
+| messageList: Stop an alarm on the lock screen | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so
