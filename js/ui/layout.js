@@ -398,8 +398,8 @@ export const LayoutManager = GObject.registerClass({
 
         // The camera hole or notch of a phone, and the bar over it
         this.cutout = new DisplayCutout(this);
-        this._cutoutBar = new CutoutBar(this.cutout, this);
-        this.addChrome(this._cutoutBar, {affectsStruts: true});
+        this.cutoutBar = new CutoutBar(this.cutout, this);
+        this.addChrome(this.cutoutBar, {affectsStruts: true});
 
         this.screenShieldGroup = new St.Widget({
             name: 'screenShieldGroup',
@@ -1497,7 +1497,7 @@ export const LayoutManager = GObject.registerClass({
 
     _updateFullscreen() {
         this._updateVisibility();
-        this._cutoutBar.sync();
+        this.cutoutBar.sync();
         this._queueUpdateRegions();
     }
 

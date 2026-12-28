@@ -54,7 +54,7 @@ async function settle() {
  */
 export async function run() {
     const {layoutManager, panel} = Main;
-    const {cutout, _cutoutBar: bar} = layoutManager;
+    const {cutout, cutoutBar: bar} = layoutManager;
     layoutManager._chassisType = 'handset';
     layoutManager._updateSizeClass();
     cutout._queryTransform = () => Promise.resolve(0);
@@ -73,6 +73,7 @@ export async function run() {
         return [Math.round(x), Math.round(x + actor.width)];
     };
     const rect = ({x, y, width, height}) => [x, y, width, height];
+    const bannersKeepOff = () => Main.messageTray.get_constraints()[0].workArea;
     const workArea = () => rect(layoutManager.getWorkAreaForMonitor(layoutManager.primaryIndex));
 
     const plain = {
@@ -116,6 +117,7 @@ export async function run() {
         rect(window.get_frame_rect()), [0, DEPTH, 360, 800 - DEPTH]);
     check('A bar is over the hole', [bar.visible, bar.x, bar.y, bar.width, bar.height],
         [true, 0, 0, 360, DEPTH]);
+    check('Notifications are below the hole', bannersKeepOff(), true);
 
     // Turned, both ways
     await setMonitor(800, 360, 1);
@@ -145,6 +147,7 @@ export async function run() {
     check('On another monitor a fullscreen window has all of it',
         rect(window.get_frame_rect()), [0, 0, 800, 360]);
     check('On another monitor there is no bar', bar.visible, false);
+    check('On another monitor notifications are at the edge', bannersKeepOff(), false);
     window.unmake_fullscreen();
 
     // The notch in the middle

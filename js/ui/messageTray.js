@@ -744,9 +744,14 @@ export class MessageTray extends St.Widget {
         });
 
         const constraint = new Layout.MonitorConstraint({primary: true});
-        Main.layoutManager.panelBox.bind_property('visible',
-            constraint, 'work-area',
-            GObject.BindingFlags.SYNC_CREATE);
+        const {panelBox, cutoutBar} = Main.layoutManager;
+        const syncWorkArea = () => {
+            // In fullscreen the banners go to the edge, but not under a camera hole
+            constraint.workArea = panelBox.visible || cutoutBar.visible;
+        };
+        panelBox.connectObject('notify::visible', syncWorkArea, this);
+        cutoutBar.connectObject('notify::visible', syncWorkArea, this);
+        syncWorkArea();
         this.add_constraint(constraint);
 
         this._bannerBin = new St.Widget({
