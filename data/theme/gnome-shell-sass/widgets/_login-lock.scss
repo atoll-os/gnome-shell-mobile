@@ -572,6 +572,12 @@ $_gdm_dialog_width: 21em;
     &:lower-in-stack {
       background-color: transparentize(#a3a3a3, 0.88);
     }
+
+    // what rings: large enough to hit half asleep
+    &.lock-screen-prompt .notification-button {
+      min-height: 48px;
+      &:active { background-color: transparentize($_gdm_fg, .5); }
+    }
   }
 }
 

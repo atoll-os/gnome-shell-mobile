@@ -446,6 +446,12 @@ export class Notification extends GObject.Object {
         return action;
     }
 
+    // Whether an action may run on the lock screen without unlocking first.
+    // Anyone who holds the device can do that
+    canActivateWhenLocked(_action) {
+        return false;
+    }
+
     removeAction(action) {
         const index = this._actions.indexOf(action);
         if (index < 0)
