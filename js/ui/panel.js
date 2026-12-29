@@ -296,12 +296,163 @@ class UnsafeModeIndicator extends SystemIndicator {
     }
 });
 
+/** What becomes of an indicator that has no room beside a hole in the top bar */
+const IndicatorRank = {
+    // Gives way
+    OTHER: 0,
+    // Says that somebody listens, watches or follows: moves, but never goes
+    PRIVACY: 1,
+    // Battery and network: never goes
+    ALWAYS: 2,
+};
+
+// Between two icons that move together, with the margins of both
+const TIGHT_ICON_SPACING = 4;
+
+/**
+ * The indicators of the system menu. Where a camera hole is in the middle of the
+ * top bar, those that have no room after it go before it, in their order, and
+ * the less important ones give way when there is no room either.
+ */
+const IndicatorsBox = GObject.registerClass(
+class IndicatorsBox extends St.BoxLayout {
+    constructor(params) {
+        super(params);
+
+        this._ranks = new Map();
+        this._split = null;
+    }
+
+    setRank(indicator, rank) {
+        if (indicator)
+            this._ranks.set(indicator, rank);
+    }
+
+    _getRank(indicator) {
+        const isPrivacy = [indicator, ...indicator.get_children()].some(
+            a => a.visible && a instanceof St.Widget && a.has_style_class_name('privacy-indicator'));
+        return this._ranks.get(indicator) ??
+            (isPrivacy ? IndicatorRank.PRIVACY : IndicatorRank.OTHER);
+    }
+
+    _getTightSpacing(indicators) {
+        const margins = indicators.map(indicator => {
+            const icon = indicator.get_children().find(c => c.visible) ?? indicator;
+            return icon instanceof St.Widget
+                ? icon.get_theme_node().get_horizontal_padding() +
+                    icon.margin_left + icon.margin_right : 0;
+        });
+        return Math.min(this.layout_manager.spacing,
+            TIGHT_ICON_SPACING - Math.min(...margins));
+    }
+
+    /**
+     * Puts the indicators around a hole.
+     *
+     * @param {number} endRoom - between the hole and the end of this box
+     * @param {number} holeWidth - of the hole
+     * @param {number} startRoom - before the hole
+     * @returns {{startWidth: number, endWidth: number}} what they take
+     */
+    splitAt(endRoom, holeWidth, startRoom) {
+        const shown = this.get_children().filter(c => c.visible).map(actor => ({
+            actor,
+            width: actor.get_preferred_width(-1)[1],
+            rank: this._getRank(actor),
+        }));
+        const wide = this.layout_manager.spacing;
+        const tight = shown.length > 0
+            ? this._getTightSpacing(shown.map(i => i.actor)) : wide;
+        const getWidth = (items, spacing) => items.reduce(
+            (sum, {width}) => sum + width, Math.max(0, items.length - 1) * spacing);
+        const makeGroup = (items, room) => {
+            const spacing = getWidth(items, wide) <= room ? wide : tight;
+            return {items, spacing, width: getWidth(items, spacing)};
+        };
+
+        const hidden = [];
+        let start, end;
+        for (;;) {
+            let n = shown.length;
+            while (n > 0 && getWidth(shown.slice(n - 1), tight) <= endRoom)
+                n--;
+            start = makeGroup(shown.slice(0, n), startRoom);
+            end = makeGroup(shown.slice(n), endRoom);
+
+            const next = shown.findIndex(({rank}) => rank === IndicatorRank.OTHER);
+            if (n === 0 || start.width <= startRoom || next < 0)
+                break;
+            hidden.push(...shown.splice(next, 1));
+        }
+
+        this._split = {start, end, hidden, holeStart: endRoom + holeWidth};
+        return {startWidth: start.width, endWidth: end.width};
+    }
+
+    unsplit() {
+        this._split = null;
+    }
+
+    vfunc_get_preferred_width(forHeight) {
+        // Less than all of them is possible, see splitAt()
+        const [, natural] = super.vfunc_get_preferred_width(forHeight);
+        return [0, natural];
+    }
+
+    _setHidden(indicator, hidden) {
+        // It is its owner who says whether it is visible
+        if (hidden && !indicator.has_clip)
+            indicator.set_clip(0, 0, 0, 0);
+        else if (!hidden && indicator.has_clip)
+            indicator.remove_clip();
+    }
+
+    vfunc_allocate(box) {
+        if (!this._split) {
+            this.get_children().forEach(c => this._setHidden(c, false));
+            const [, natural] = this.get_preferred_width(-1);
+            box.x2 = Math.max(box.x2, box.x1 + natural);
+            super.vfunc_allocate(box);
+            return;
+        }
+
+        this.set_allocation(box);
+        const content = this.get_theme_node().get_content_box(box);
+        const rtl = this.get_text_direction() === Clutter.TextDirection.RTL;
+        const {start, end, hidden, holeStart} = this._split;
+
+        const place = (actor, fromEnd, width) => {
+            const childBox = new Clutter.ActorBox();
+            childBox.x1 = rtl ? content.x1 + fromEnd - width : content.x2 - fromEnd;
+            childBox.x2 = childBox.x1 + width;
+            childBox.y1 = content.y1;
+            childBox.y2 = content.y2;
+            actor.allocate(childBox);
+        };
+        const placeGroup = ({items, spacing, width: groupWidth}, groupEnd) => {
+            let fromEnd = groupEnd + groupWidth;
+            for (const {actor, width} of items) {
+                this._setHidden(actor, false);
+                place(actor, fromEnd, width);
+                fromEnd -= width + spacing;
+            }
+        };
+        placeGroup(start, holeStart);
+        placeGroup(end, 0);
+        hidden.forEach(({actor}) => {
+            this._setHidden(actor, true);
+            place(actor, 0, 0);
+        });
+    }
+});
+
+
 const QuickSettings = GObject.registerClass(
 class QuickSettings extends PanelMenu.Button {
     constructor() {
         super(0.0, C_('System menu in the top bar', 'System'), true);
 
-        this._indicators = new St.BoxLayout({
+        this._indicators = new IndicatorsBox({
             style_class: 'panel-status-indicators-box',
         });
         this.add_child(this._indicators);
@@ -357,6 +508,11 @@ class QuickSettings extends PanelMenu.Button {
         this._indicators.insert_child_at_index(this._volumeInput, pos++);
         this._indicators.insert_child_at_index(this._location, pos++);
 
+        for (const indicator of [this._remoteAccess, this._camera, this._volumeInput, this._location])
+            this._indicators.setRank(indicator, IndicatorRank.PRIVACY);
+        for (const indicator of [this._network, this._system])
+            this._indicators.setRank(indicator, IndicatorRank.ALWAYS);
+
         // append all other indicators
         this._indicators.add_child(this._brightness);
         this._indicators.add_child(this._thunderbolt);
@@ -408,6 +564,28 @@ class QuickSettings extends PanelMenu.Button {
         // append background apps
         this._backgroundApps.quickSettingsItems.forEach(
             item => this.menu.addItem(item, -1));
+    }
+
+    /**
+     * Puts the indicators around a hole in the top bar.
+     *
+     * @param {number} endRoom - between the hole and the end of this button
+     * @param {number} holeWidth - of the hole
+     * @param {number} startRoom - before the hole
+     * @returns {{startWidth: number, endWidth: number}} what the button takes
+     */
+    splitAt(endRoom, holeWidth, startRoom) {
+        const padding = this._natHPadding;
+        const {startWidth, endWidth} = this._indicators.splitAt(
+            endRoom - padding, holeWidth, startRoom - padding);
+        return {
+            startWidth: startWidth > 0 ? startWidth + padding : 0,
+            endWidth: endWidth + padding,
+        };
+    }
+
+    unsplit() {
+        this._indicators.unsplit();
     }
 
     _addItemsBefore(items, sibling, colSpan = 1) {
@@ -528,6 +706,9 @@ export class Panel extends St.Widget {
         global.display.connectObject('workareas-changed',
             () => this.queue_relayout(),
             this);
+        Main.layoutManager.cutout.connectObject('changed',
+            () => this.queue_relayout(),
+            this);
         this._updatePanel();
     }
 
@@ -559,6 +740,13 @@ export class Panel extends St.Widget {
         return [0,  0];
     }
 
+    vfunc_get_preferred_height(forWidth) {
+        // Covers a camera hole above the windows
+        const {top} = Main.layoutManager.cutout.insets;
+        return super.vfunc_get_preferred_height(forWidth).map(
+            height => Math.max(height, top));
+    }
+
     vfunc_allocate(box) {
         this.set_allocation(box);
 
@@ -579,15 +767,41 @@ export class Panel extends St.Widget {
             centerOffset = 2 * (workArea.x - monitor.x) + workArea.width - monitor.width;
         }
 
+        // A camera hole at an end moves the content in, one in the middle keeps
+        // both sides off it
+        const room = Main.layoutManager.cutout.getTopBarRoom(allocWidth);
+        const rtl = this.get_text_direction() === Clutter.TextDirection.RTL;
+        const startInset = rtl ? allocWidth - room.right : room.left;
+        const endInset = rtl ? room.left : allocWidth - room.right;
+
+        let rightWidth = rightNaturalWidth;
+
         const sideWidth = Math.max(0, (allocWidth - centerWidth + centerOffset) / 2);
-        let maxLeftWidth = Math.floor(sideWidth);
-        let maxRightWidth = Math.floor(sideWidth);
+        let maxLeftWidth = Math.max(0, Math.floor(sideWidth) - startInset);
+        let maxRightWidth = Math.max(0, Math.floor(sideWidth) - endInset);
 
         // With nothing in the center the sides share the whole width. The clock
         // and the indicators come first, the workspaces have to fit beside them
         if (centerWidth === 0) {
-            maxRightWidth = Math.min(rightNaturalWidth, allocWidth);
-            maxLeftWidth = allocWidth - maxRightWidth;
+            const width = Math.max(0, allocWidth - startInset - endInset);
+            maxRightWidth = Math.min(rightNaturalWidth, width);
+            maxLeftWidth = width - maxRightWidth;
+            if (room.gap) {
+                const [gapStart, gapEnd] = rtl
+                    ? room.gap.map(x => allocWidth - x).reverse() : room.gap;
+                const holeRoom = {
+                    start: gapStart - startInset,
+                    hole: gapEnd - gapStart,
+                    end: allocWidth - endInset - gapEnd,
+                };
+                rightWidth = this._splitRightBox(holeRoom, leftNaturalWidth, rightNaturalWidth);
+                maxRightWidth = rightWidth;
+                maxLeftWidth = Math.max(0, Math.min(holeRoom.start, width - rightWidth));
+            } else {
+                this.statusArea.quickSettings?.unsplit();
+            }
+        } else {
+            this.statusArea.quickSettings?.unsplit();
         }
         this._updateActivitiesFit(leftNaturalWidth, maxLeftWidth);
 
@@ -595,14 +809,14 @@ export class Panel extends St.Widget {
 
         childBox.y1 = 0;
         childBox.y2 = allocHeight;
-        if (this.get_text_direction() === Clutter.TextDirection.RTL) {
+        if (rtl) {
             childBox.x1 = Math.max(
-                allocWidth - Math.min(maxLeftWidth, leftNaturalWidth),
+                allocWidth - startInset - Math.min(maxLeftWidth, leftNaturalWidth),
                 0);
-            childBox.x2 = allocWidth;
+            childBox.x2 = allocWidth - startInset;
         } else {
-            childBox.x1 = 0;
-            childBox.x2 = Math.min(maxLeftWidth, leftNaturalWidth);
+            childBox.x1 = startInset;
+            childBox.x2 = startInset + Math.min(maxLeftWidth, leftNaturalWidth);
         }
         this._leftBox.allocate(childBox);
 
@@ -614,16 +828,50 @@ export class Panel extends St.Widget {
 
         childBox.y1 = 0;
         childBox.y2 = allocHeight;
-        if (this.get_text_direction() === Clutter.TextDirection.RTL) {
-            childBox.x1 = 0;
-            childBox.x2 = Math.min(maxRightWidth, rightNaturalWidth);
+        if (rtl) {
+            childBox.x1 = endInset;
+            childBox.x2 = endInset + Math.min(maxRightWidth, rightWidth);
         } else {
             childBox.x1 = Math.max(
-                allocWidth - Math.min(maxRightWidth, rightNaturalWidth),
+                allocWidth - endInset - Math.min(maxRightWidth, rightWidth),
                 0);
-            childBox.x2 = allocWidth;
+            childBox.x2 = allocWidth - endInset;
         }
         this._rightBox.allocate(childBox);
+    }
+
+    /**
+     * Puts the right side around a hole in the middle of the top bar.
+     *
+     * @param {{start: number, hole: number, end: number}} room - before the
+     * hole, the hole, and after it
+     * @param {number} leftWidth - of the left side, as it is
+     * @param {number} rightWidth - of the right side, as it is
+     * @returns {number} the width of the right side, over the hole if need be
+     */
+    _splitRightBox(room, leftWidth, rightWidth) {
+        const {quickSettings, activities} = this.statusArea;
+        if (rightWidth <= room.end || !quickSettings?.visible ||
+            quickSettings.container.get_parent() !== this._rightBox) {
+            quickSettings?.unsplit();
+            return rightWidth;
+        }
+
+        // The workspaces give way before any indicator does
+        const activitiesBox = activities?.container;
+        const clockWidth = activitiesBox?.visible && activitiesBox.get_parent() === this._leftBox
+            ? leftWidth - activitiesBox.get_preferred_width(-1)[1] : leftWidth;
+        const [, ownWidth] = quickSettings.container.get_preferred_width(-1);
+        const othersWidth = rightWidth - ownWidth;
+
+        const {startWidth, endWidth} = quickSettings.splitAt(
+            room.end, room.hole, room.start - clockWidth - othersWidth);
+        // The padding at the start is after the hole, or before the first
+        // indicator in front of it
+        if (startWidth + othersWidth === 0)
+            return Math.min(room.end, endWidth + quickSettings._natHPadding);
+        return Math.min(room.start + room.hole + room.end,
+            othersWidth + startWidth + room.hole + room.end);
     }
 
     /**
@@ -808,6 +1056,8 @@ export class Panel extends St.Widget {
     _addToPanelBox(role, indicator, position, box) {
         const container = indicator.container;
         container.show();
+        // Around a camera hole, it is the system menu that is over the hole too
+        container.x_expand = role === 'quickSettings';
 
         const parent = container.get_parent();
         if (parent)

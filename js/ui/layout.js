@@ -12,6 +12,7 @@ import * as Signals from '../misc/signals.js';
 import * as Background from './background.js';
 import * as BackgroundMenu from './backgroundMenu.js';
 import {BottomPanelColor} from './bottomPanelColor.js';
+import {CutoutBar, DisplayCutout} from './cutout.js';
 
 import * as DND from './dnd.js';
 import * as Main from './main.js';
@@ -394,6 +395,11 @@ export const LayoutManager = GObject.registerClass({
             align_axis: Clutter.AlignAxis.Y_AXIS,
             factor: 1,
         }));
+
+        // The camera hole or notch of a phone, and the bar over it
+        this.cutout = new DisplayCutout(this);
+        this.cutoutBar = new CutoutBar(this.cutout, this);
+        this.addChrome(this.cutoutBar, {affectsStruts: true});
 
         this.screenShieldGroup = new St.Widget({
             name: 'screenShieldGroup',
@@ -1491,6 +1497,7 @@ export const LayoutManager = GObject.registerClass({
 
     _updateFullscreen() {
         this._updateVisibility();
+        this.cutoutBar.sync();
         this._queueUpdateRegions();
     }
 
