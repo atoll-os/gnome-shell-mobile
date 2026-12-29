@@ -367,12 +367,14 @@ export const BroadbandModem = GObject.registerClass({
     }
 
     _reloadSignalQuality() {
-        const [quality, recent_] = this._proxy.SignalQuality;
+        // There are no properties while ModemManager has dropped the modem
+        // and NetworkManager not yet, as after a suspend
+        const [quality] = this._proxy.SignalQuality ?? [0, false];
         this._setSignalQuality(quality);
     }
 
     _reloadAccessTechnology() {
-        this._setAccessTechnology(_getSimpleAccessTech(this._proxy.AccessTechnologies));
+        this._setAccessTechnology(_getSimpleAccessTech(this._proxy.AccessTechnologies ?? 0));
     }
 
     _reloadSimpleState() {
