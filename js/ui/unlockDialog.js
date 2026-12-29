@@ -233,19 +233,13 @@ export const UnlockDialog = GObject.registerClass({
         this._notificationsSettings = new Gio.Settings({
             schema_id: 'org.gnome.desktop.notifications',
         });
-        Main.messageTray.connectObject('source-added', (tray, source) => {
-            const policyChangedId = source.policy.connect('notify', () =>
-                this._maybeWakeUpScreenForSource(source));
-
-            source.connectObject(
-                'notification-added', (notificationSource, _notification) =>
-                    this._maybeWakeUpScreenForSource(notificationSource),
-                'destroy', () => source.policy.disconnect(policyChangedId),
-                this);
-        },
-        'activate-when-unlocked', (tray, callback) =>
-            this.emit('activate-when-unlocked', callback),
-        this);
+        Main.messageTray.connectObject(
+            'source-added', (tray, source) => this._watchSource(source),
+            'activate-when-unlocked', (tray, callback) =>
+                this.emit('activate-when-unlocked', callback),
+            this);
+        // Those of apps that have a notification from before the lock
+        Main.messageTray.getSources().forEach(source => this._watchSource(source));
 
         this._swipeUpHint = new UnlockDialogSwipeHint();
 
@@ -342,6 +336,15 @@ export const UnlockDialog = GObject.registerClass({
         this._idleWatchId = this._idleMonitor.add_idle_watch(IDLE_TIMEOUT * 1000, this._escape.bind(this));
 
         this.connect('destroy', this._onDestroy.bind(this));
+    }
+
+    _watchSource(source) {
+        source.policy.connectObject('notify',
+            () => this._maybeWakeUpScreenForSource(source), this);
+        source.connectObject(
+            'notification-added', () => this._maybeWakeUpScreenForSource(source),
+            'destroy', () => source.policy.disconnectObject(this),
+            this);
     }
 
     _maybeWakeUpScreenForSource(source) {
