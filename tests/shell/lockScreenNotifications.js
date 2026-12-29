@@ -11,7 +11,8 @@ import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 // opens only once the screen is unlocked, and not at all when the lock screen
 // goes back to the clock first or the notification goes away; that an action
 // waits for the unlock too, unless its notification lets it run while locked,
-// as those of a ringing alarm; and that the
+// as those of a ringing alarm; that a notification lights the screen, also one
+// of an app that has another from before the lock; and that the
 // screen locks when the session goes idle while the lock screen is up but the
 // screen not locked.
 
@@ -140,6 +141,25 @@ export async function run() {
         console.assert(runs === 1, 'Expected the action to have run once');
         message.destroy();
     }
+
+    // A notification lights the screen, whether its app has another one from
+    // before the lock or not
+    const early = new MessageTray.Source({title: 'Early'});
+    Main.messageTray.add(early);
+    early.addNotification(new MessageTray.Notification({source: early, title: 'Before'}));
+    await lock(screenShield);
+    const late = new MessageTray.Source({title: 'Late'});
+    Main.messageTray.add(late);
+    let lit = 0;
+    const litId = screenShield.connect('wake-up-screen', () => lit++);
+    for (const source of [early, late]) {
+        lit = 0;
+        source.addNotification(new MessageTray.Notification({source, title: 'Now'}));
+        console.assert(lit === 1, `${source.title}: expected the screen to be lit once, not ${lit} times`);
+    }
+    screenShield.disconnect(litId);
+    await unlock(screenShield);
+    [early, late].forEach(source => source.destroy());
 
     // The session going idle while the lock screen is up, but the screen not
     // locked (the screen saver only), arms the lock
