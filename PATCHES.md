@@ -105,6 +105,7 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | layout: Keep off the camera hole | Atoll | carried |
 | tests: Check the camera hole and the notch | Atoll | carried |
 | messageTray: Keep off the camera hole | Atoll | carried |
+| panel: Put the indicators around a camera hole | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so

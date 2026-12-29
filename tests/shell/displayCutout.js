@@ -1,8 +1,10 @@
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import MetaTest from 'gi://MetaTest';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
+import {SystemIndicator} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 // This script tests that the top bar and the windows keep off the camera hole or
 // notch of a phone, upright and turned, and that nothing changes without one.
@@ -47,6 +49,133 @@ async function settle() {
     await Scripting.waitLeisure();
     await Scripting.sleep(300);
     await Scripting.waitLeisure();
+}
+
+/**
+ * Fills the top bar with indicators, beside the notch in the middle.
+ *
+ * @param {Function} check - compares two values
+ * @param {Function} span - the two ends of an actor
+ */
+async function checkIndicators(check, span) {
+    const {panel} = Main;
+    const {quickSettings} = panel.statusArea;
+    const settings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+    const HOLE_START = Math.floor(355 / 3);
+    const HOLE_END = Math.ceil((355 + 369) / 3);
+
+    const external = [];
+    for (let i = 0; i < 3; i++) {
+        const indicator = new SystemIndicator();
+        indicator._addIndicator();
+        quickSettings.addExternalIndicator(indicator);
+        external.push(indicator);
+    }
+    const {
+        _system: battery, _network: network, _volumeOutput: volume,
+        _location: location, _volumeInput: microphone,
+    } = quickSettings;
+    const real = [battery, network, volume, location, microphone].filter(i => i);
+    const before = real.map(i => [i, i.visible, i.get_children().map(c => c.visible)]);
+
+    const show = (indicator, n) => {
+        indicator.get_children().forEach((icon, i) => {
+            icon.icon_name = 'dialog-information-symbolic';
+            icon.visible = i < n;
+        });
+        indicator.visible = n > 0;
+    };
+    // A phone has no such button, and large text would show it
+    panel.statusArea.a11y?.container.hide();
+    const isHidden = i => i.has_clip && i.get_clip()[2] === 0;
+
+    const checkBar = async (what, shown, keep) => {
+        [...real, ...external].forEach(i => show(i, 0));
+        shown.forEach(([indicator, n]) => show(indicator, n));
+        await settle();
+
+        const indicators = quickSettings._indicators.get_children().filter(i => i.visible);
+        const spans = indicators.filter(i => !isHidden(i)).map(i => {
+            const icons = i.get_children().filter(c => c.visible);
+            return [span(icons.at(0))[0], span(icons.at(-1))[1]];
+        });
+        const [, clockEnd] = span(panel.statusArea.dateMenu);
+        console.log(`${what}: clock to ${clockEnd}, ${JSON.stringify(spans)}, ${
+            indicators.filter(isHidden).length} gave way`);
+
+        check(`${what}: none is behind the notch`,
+            spans.filter(([a, b]) => b > HOLE_START && a < HOLE_END), []);
+        check(`${what}: each has its own place, after the clock`,
+            spans.filter(([a, b], i) => a < (spans[i - 1]?.[1] ?? clockEnd) || b > 360), []);
+        check(`${what}: the important ones are there`,
+            keep.filter(i => isHidden(i)).length, 0);
+        return indicators.filter(isHidden).length;
+    };
+
+    const net = network ? [[network, 2]] : [];
+    const four = [...net, [volume, 1], [battery, 1]];
+    const six = [[location, 1], [external[0], 1], ...four];
+    const eight = [[microphone, 1], [location, 1], [external[0], 1], [external[1], 1], ...four];
+    const always = network ? [network, battery] : [battery];
+
+    settings.set_boolean('clock-show-date', false);
+    for (const [scale, weekday] of [[1, false], [1.5, false], [1, true]]) {
+        const look = `${scale * 100} % text${weekday ? ', weekday' : ''}`;
+        settings.set_double('text-scaling-factor', scale);
+        settings.set_boolean('clock-show-weekday', weekday);
+
+        /* eslint-disable no-await-in-loop */
+        check(`${look}, 4 icons: all are shown`,
+            await checkBar(`${look}, 4 icons`, four, always), 0);
+        const gone = await checkBar(`${look}, 6 icons`, six, [...always, location]);
+        if (scale === 1 && !weekday)
+            check(`${look}, 6 icons: all are shown`, gone, 0);
+        await checkBar(`${look}, 8 icons`, eight, [...always, location, microphone]);
+        /* eslint-enable no-await-in-loop */
+    }
+    settings.reset('text-scaling-factor');
+
+    // From right to left, the same the other way round
+    settings.set_boolean('clock-show-weekday', false);
+    panel.set_text_direction(Clutter.TextDirection.RTL);
+    [...real, ...external].forEach(i => show(i, 0));
+    six.forEach(([indicator, n]) => show(indicator, n));
+    await settle();
+    const mirrored = quickSettings._indicators.get_children().filter(i => i.visible)
+        .map(i => span(i.get_children().find(c => c.visible)));
+    console.log(`From right to left: ${JSON.stringify(mirrored)}, clock ${span(panel.statusArea.dateMenu)}`);
+    check('From right to left none is behind the notch',
+        mirrored.filter(([a, b]) => b > HOLE_START && a < HOLE_END), []);
+    check('From right to left the battery is at the left', mirrored.at(-1)[0] < 20, true);
+    panel.set_text_direction(Clutter.TextDirection.LTR);
+
+    // The pill of a screen recording is before the indicators
+    const {screenRecording} = panel.statusArea;
+    screenRecording?.show();
+    await checkBar('Recording, 6 icons', six, [...always, location]);
+    if (screenRecording) {
+        console.log(`Recording ${span(screenRecording)}, clock ${span(panel.statusArea.dateMenu)}`);
+        const [a, b] = span(screenRecording);
+        check('The recording is not behind the notch', b > HOLE_START && a < HOLE_END, false);
+        screenRecording.hide();
+    }
+
+    settings.reset('clock-show-weekday');
+    settings.reset('clock-show-date');
+
+    // A hole that goes gives them all back
+    await checkBar('Before the notch goes', eight, always);
+    Main.layoutManager.cutout.setPanel(null);
+    await settle();
+    check('Without the notch none gives way',
+        quickSettings._indicators.get_children().filter(isHidden).length, 0);
+
+    panel.statusArea.a11y?.container.show();
+    external.forEach(i => i.destroy());
+    before.forEach(([indicator, visible, icons]) => {
+        indicator.get_children().forEach((c, i) => (c.visible = icons[i]));
+        indicator.visible = visible;
+    });
 }
 
 /**
@@ -159,6 +288,9 @@ export async function run() {
         span(panel._leftBox)[1] <= Math.floor(355 / 3), true);
     check('The indicators stay beside a notch', span(panel._rightBox), plain.right);
     check('The top bar keeps its height over a flat notch', panel.height, plain.height);
+
+    // More indicators than fit after the notch
+    await checkIndicators(check, span);
 
     // And without one all is as before
     cutout.setPanel(null);
