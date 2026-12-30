@@ -14,6 +14,7 @@ import * as ParentalControlsManager from '../misc/parentalControlsManager.js';
 import * as RemoteSearch from './remoteSearch.js';
 import {ensureActorVisibleInScrollView} from '../misc/animationUtils.js';
 
+import {SizeClass} from './layout.js';
 import {Highlighter} from '../misc/util.js';
 import {Spinner} from './animation.js';
 import {logErrorUnlessCancelled} from '../misc/errorUtils.js';
@@ -380,6 +381,7 @@ const GridSearchResultsLayout = GObject.registerClass({
     _init() {
         super._init();
         this._spacing = 0;
+        this._columnWidth = 0;
     }
 
     vfunc_set_container(container) {
@@ -398,7 +400,7 @@ const GridSearchResultsLayout = GObject.registerClass({
             const [childMinWidth, childNatWidth] = child.get_preferred_width(forHeight);
 
             minWidth = Math.max(minWidth, childMinWidth);
-            natWidth += childNatWidth;
+            natWidth += Math.max(childNatWidth, this._columnWidth);
 
             if (first)
                 first = false;
@@ -443,7 +445,8 @@ const GridSearchResultsLayout = GObject.registerClass({
             else
                 accumulatedWidth += this._spacing;
 
-            const [childWidth] = child.get_preferred_width(-1);
+            const [childMinWidth] = child.get_preferred_width(-1);
+            const childWidth = Math.max(childMinWidth, this._columnWidth);
             const [childHeight] = child.get_preferred_height(-1);
 
             if (ltr)
@@ -481,6 +484,19 @@ const GridSearchResultsLayout = GObject.registerClass({
         }
 
         return nCols;
+    }
+
+    // The width of a column, for children that ask for less. It has no
+    // influence on the number of columns.
+    get columnWidth() {
+        return this._columnWidth;
+    }
+
+    set columnWidth(v) {
+        if (this._columnWidth === v)
+            return;
+        this._columnWidth = v;
+        this.layout_changed();
     }
 
     get spacing() {
@@ -543,12 +559,28 @@ class GridSearchResults extends SearchResultsBase {
             const laters = global.compositor.get_laters();
             this._updateSearchLater = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
                 delete this._updateSearchLater;
-                super.updateSearch(...args).catch(logErrorUnlessCancelled);
+                super.updateSearch(...args)
+                    .then(() => this._updateColumnWidth())
+                    .catch(logErrorUnlessCancelled);
                 return GLib.SOURCE_REMOVE;
             });
         });
 
         await super.updateSearch(...args);
+        this._updateColumnWidth();
+    }
+
+    // On phones, the results share the whole width, to leave as much room as
+    // possible for the titles
+    _updateColumnWidth() {
+        const layout = this._grid.layout_manager;
+        const width = this.allocation.get_width();
+        const nCols = this._getMaxDisplayedResults();
+
+        if (Main.layoutManager.size_class !== SizeClass.XSMALL || width === 0 || nCols <= 0)
+            layout.columnWidth = 0;
+        else
+            layout.columnWidth = Math.floor((width - layout.spacing * (nCols - 1)) / nCols);
     }
 
     _getMaxDisplayedResults() {

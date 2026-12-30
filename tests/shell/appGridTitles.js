@@ -163,6 +163,12 @@ export async function run() {
     if (results().length !== 3)
         failures.push(`Search: ${results().length} results`);
     checkRow('Search', results(), failures);
+    const sectionWidth = descendants(search._searchResults)
+        .find(actor => actor.mapped && actor.style_class === 'search-section').width;
+    const [rowStart] = titleBox(results()[0]);
+    const [, rowEnd] = titleBox(results().at(-1));
+    if (sectionWidth - (rowEnd - rowStart) > results().length)
+        failures.push(`Search: ${rowEnd - rowStart} of ${sectionWidth} used`);
     for (const item of results()) {
         if (isCut(item))
             failures.push(`Search: ${item.icon.label.text} is cut`);
