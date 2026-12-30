@@ -17,6 +17,7 @@ $app_icon_size: 96px;
 #uiGroup.xsmall .icon-grid {
     row-spacing: 0;
     column-spacing: 0;
+    max-column-spacing: $base_margin;
 }
 
 /* App Icons */
@@ -218,6 +219,12 @@ $page_indicator_size: 10px;
     .icon-grid {
       page-padding-left: 0;
       page-padding-right: 0;
+    }
+
+    // the titles get the whole tile width here too
+    .overview-tile {
+      padding-left: 0;
+      padding-right: 0;
     }
   }
 

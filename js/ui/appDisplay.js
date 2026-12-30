@@ -2481,6 +2481,7 @@ class FolderIcon extends AppViewItem {
             createIcon: this._createIcon.bind(this),
             setSizeManually: true,
         });
+        this.icon.x_expand = true;
         this._iconContainer.add_child(this.icon);
 
         this.set_child(this._iconContainer);
@@ -3106,6 +3107,7 @@ export const AppIcon = GObject.registerClass({
         iconParams['createIcon'] = this._createIcon.bind(this);
         iconParams['setSizeManually'] = true;
         this.icon = new IconGrid.BaseIcon(app.get_name(), iconParams);
+        this.icon.x_expand = true;
         this._iconContainer.add_child(this.icon);
 
         this.label_actor = this.icon.label;
