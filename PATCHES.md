@@ -108,6 +108,8 @@ Every commit is written to go upstream; offering one there is done by hand, not 
 | panel: Put the indicators around a camera hole | Atoll | carried |
 | unlockDialog: Light the screen for an app with an older notification | Atoll | carried |
 | modemManager: Survive a modem that is gone | Atoll | carried |
+| iconGrid: Give titles the whole column on phones | Atoll | carried |
+| tests: Check the titles in the app grid | Atoll | carried |
 
 Dropped: VibeOS 0001 (keyboard: stop waiting for the actor of a window that is gone). Upstream's
 `FocusTracker` now gives up on a window without an actor at the first idle (`SOURCE_REMOVE`), so

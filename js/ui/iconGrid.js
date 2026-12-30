@@ -102,30 +102,20 @@ class BaseIcon extends St.BoxLayout {
         cache.connectObject(
             'icon-theme-changed', this._onIconThemeChanged.bind(this), this);
 
-        this._updateSquareLayout();
         Main.layoutManager.connectObject('notify::size-class',
-            () => this._updateSquareLayout(), this);
+            () => this.queue_relayout(), this);
     }
 
     vfunc_get_preferred_width(forHeight) {
-        if (Main.layoutManager.size_class === SizeClass.XSMALL)
-            return super.vfunc_get_preferred_width(forHeight);
+        // On phones, only the icon asks for room, so that a long title does
+        // not change the grid. The title gets the width of the tile.
+        if (Main.layoutManager.size_class === SizeClass.XSMALL) {
+            const themeNode = this.get_theme_node();
+            return themeNode.adjust_preferred_width(
+                ...this._iconBin.get_preferred_width(themeNode.adjust_for_height(forHeight)));
+        }
 
         return super.vfunc_get_preferred_height(-1);
-    }
-
-    _updateSquareLayout() {
-        if (Main.layoutManager.size_class === SizeClass.XSMALL) {
-            if (this.label) {
-                this._const = new Clutter.BindConstraint({
-                    source: this._iconBin,
-                    coordinate: Clutter.BindCoordinate.WIDTH,
-                });
-                this.label.add_constraint(this._const);
-            }
-        } else if (this.label && this._const) {
-            this.label.remove_constraint(this._const);
-        }
     }
 
     // This can be overridden by a subclass, or by the createIcon
@@ -444,7 +434,27 @@ export const IconGridLayout = GObject.registerClass({
             this._childrenMaxHeight = minHeight;
         }
 
-        return [this._childrenMaxWidth, this._childrenMaxHeight];
+        return [
+            Math.max(this._childrenMaxWidth, this._getColumnWidth()),
+            this._childrenMaxHeight,
+        ];
+    }
+
+    // On phones, the tiles share the whole width of the page, up to the
+    // maximum spacing, to leave as much room as possible for the titles
+    _getColumnWidth() {
+        if (Main.layoutManager.size_class !== SizeClass.XSMALL ||
+            this.pageHalign !== Clutter.ActorAlign.FILL ||
+            this.maxColumnSpacing === -1)
+            return 0;
+
+        const nColumns = this.columnsPerPage;
+        const extraHSpacing =
+            Math.max(this.maxColumnSpacing - this.columnSpacing, 0) * (nColumns + 1);
+
+        return Math.floor((this._pageWidth -
+            this.pagePadding.left - this.pagePadding.right -
+            this.columnSpacing * (nColumns - 1) - extraHSpacing) / nColumns);
     }
 
     _updateVisibleChildrenForPage(pageIndex) {

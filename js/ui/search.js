@@ -166,9 +166,10 @@ class GridSearchResult extends SearchResult {
         this.icon = new IconGrid.BaseIcon(this.metaInfo['name'], {
             createIcon: this.metaInfo['createIcon'],
         });
+        this.icon.x_expand = true;
         const content = new St.Bin({
             child: this.icon,
-            x_align: Clutter.ActorAlign.START,
+            x_align: Clutter.ActorAlign.FILL,
             x_expand: true,
             y_expand: true,
         });

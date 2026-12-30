@@ -63,7 +63,14 @@
 
 #uiGroup.xsmall {
   .grid-search-results {
-    spacing: 8px;
+    spacing: $base_margin;
+
+    // the titles get the whole tile width
+    .overview-tile {
+      padding-left: 0;
+      padding-right: 0;
+      width: 92px;
+    }
   }
 }
 

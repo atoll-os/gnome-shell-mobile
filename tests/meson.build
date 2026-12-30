@@ -228,6 +228,15 @@ shell_tests = [
     'options': ['--hotplug'],
   },
   {
+    'name': 'appGridTitles',
+    'options': ['--hotplug'],
+    'env': {
+      # Apps with short and long names
+      'XDG_DATA_DIRS': '@0@:/usr/local/share:/usr/share'.format(
+        join_paths(meson.current_source_dir(), 'data', 'app-grid')),
+    },
+  },
+  {
     'name': 'topBarFit',
     'options': ['--hotplug'],
   },
